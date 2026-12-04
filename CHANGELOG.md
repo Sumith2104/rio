@@ -88,9 +88,9 @@
 - **Where:** `.github/workflows/docker-build.yml:14–47`; `student_success_platform/tests/*.py`; `student_success_platform/run_step1_tests.py`..`run_part4_tests.py`
 - **Fix:** Added `lint-and-test` GitHub Actions job running `ruff check student_success_platform/src app.py` + `pytest tests/ -v --tb=short` before `build-and-push` on PRs/pushes; added repo `ruff.toml`; converted standalone `run_*_tests.py` scripts to delegate to `pytest` and upgraded tests (`test_ml_pipeline_parts1_to_3.py`, `test_security_core.py`, `test_rbac_idor_routes.py`, `test_rag_and_fairness_p1.py`, `test_features_f1_to_f8.py`).
 
-### 16. SQL Comment Cache-Busting Hack `/* edge_nonce=... */` (`CONFIRMED`)
-- **Where:** `student_success_platform/src/fluxbase_client.py:79–91`; `student_success_platform/src/api_server.py:99`
-- **Fix:** Removed SQL comment cache-busting nonces and replaced them with standard `Cache-Control: no-store, no-cache, must-revalidate` HTTP headers.
+### 16. SQL Comment Cache-Busting Hack `/* edge_nonce=... */` (`CONFIRMED — Fluxbase Limitation`)
+- **Where:** `student_success_platform/src/fluxbase_client.py:95–115`; `student_success_platform/src/api_server.py:99`
+- **Fix & Empirical Finding:** Added standard `Cache-Control: no-store, no-cache, must-revalidate` HTTP headers on both FastAPI responses and `FluxbaseClient`. Live testing against `https://fluxbasedb.me/api/execute-sql` demonstrated that Fluxbase's edge/query cache ignores HTTP `Cache-Control` headers and URL query strings (`?_t=`), returning stale rows from previous `SELECT` queries with different literals (e.g., returning `USR_807` for subsequent `USR_FAC01` / `USR_ADMIN` queries). Therefore `execute_query` attaches a `/* req_<12hex> */` wire prefix on read queries (`SELECT`/`WITH`/`SHOW`) to guarantee cross-user read isolation.
 
 ### 17. Volatile In-RAM State (`CONFIRMED`)
 - **Where:** `student_success_platform/src/local_state_store.py`; `auth_service.py`; `conversation_memory_service.py:17–49`; `lms_engagement_service.py:16–52`; `streaming_ingestion_service.py:17`

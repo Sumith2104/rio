@@ -12,13 +12,21 @@ This module integrates the cloud-hosted Fluxbase PostgreSQL database
 =============================================================================
 """
 
-import os
 import json
 import logging
+import os
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+import uuid
+
+from dotenv import load_dotenv
 import requests
-from typing import List, Dict, Any, Optional
 
 from sql_builder import render_sql
+
+_ROOT_ENV = Path(__file__).resolve().parent.parent.parent / ".env"
+if _ROOT_ENV.exists():
+    load_dotenv(_ROOT_ENV)
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -88,12 +96,21 @@ class FluxbaseClient:
     def execute_query(self, sql_query: str) -> Dict[str, Any]:
         """
         Execute a SQL query (DDL or DML) on the Fluxbase database.
-        Uses HTTP Cache-Control headers instead of SQL comment nonces (P1-16).
+        Sends HTTP Cache-Control headers AND attaches a per-read request nonce prefix
+        (`/* req_<hex> */`) because live fluxbasedb.me testing (P1-16) demonstrated
+        server-side query caching ignores HTTP headers/URL query params and would
+        otherwise serve stale cross-user SELECT rows on identical query templates.
         """
         clean_q = sql_query.strip()
+        q_upper = clean_q.lstrip("(").upper()
+        if q_upper.startswith(("SELECT", "WITH", "SHOW")) and not clean_q.startswith("/* req_"):
+            wire_query = f"/* req_{uuid.uuid4().hex[:12]} */ {clean_q}"
+        else:
+            wire_query = clean_q
+
         payload = {
             "projectId": self.project_id,
-            "query": clean_q,
+            "query": wire_query,
         }
 
         try:

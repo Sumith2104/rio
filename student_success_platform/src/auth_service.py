@@ -173,10 +173,9 @@ class AuthService:
     def _normalize_identifier_candidates(self, identifier: str) -> Dict[str, str]:
         clean = identifier.strip()
         alias_map = {
-            "sumith.u@reva.edu.in": "sumithu.dev@gmail.com",
-            "student.profile@reva.edu.in": "sumithu.dev@gmail.com",
-            "student.ontrack@reva.edu.in": "sumithu.dev@gmail.com",
-            "student.lowrisk@reva.edu.in": "sumithu.dev@gmail.com",
+            "student.profile@reva.edu.in": "sumith.u@reva.edu.in",
+            "student.ontrack@reva.edu.in": "sumith.u@reva.edu.in",
+            "student.lowrisk@reva.edu.in": "sumith.u@reva.edu.in",
             "student.atrisk@reva.edu.in": "vikram.p@reva.edu.in",
             "student.highrisk@reva.edu.in": "vikram.p@reva.edu.in",
             "faculty.lead@reva.edu.in": "ramesh.kumar@reva.edu.in",

@@ -37,6 +37,35 @@ def test_offline_execute_safe_escapes_sqli(monkeypatch):
         client.execute_safe("SELECT * FROM students WHERE srn = :srn;", {})
 
 
+def test_offline_execute_query_isolates_read_cache(monkeypatch):
+    """Verify read queries include Cache-Control headers and unique req nonce on wire payload."""
+    client = FluxbaseClient()
+    sent_payloads = []
+
+    class FakeResp:
+        status_code = 200
+        text = "{}"
+
+        @staticmethod
+        def json():
+            return {"success": True, "result": {"rows": []}}
+
+    def fake_post(url, json=None, headers=None, timeout=15):
+        sent_payloads.append((json, headers))
+        return FakeResp()
+
+    monkeypatch.setattr("fluxbase_client.requests.post", fake_post)
+    client.execute_safe("SELECT user_id FROM platform_users WHERE user_id = :id;", {"id": "USR_807"})
+    client.execute_safe("SELECT user_id FROM platform_users WHERE user_id = :id;", {"id": "USR_FAC01"})
+
+    assert len(sent_payloads) == 2
+    q1, h1 = sent_payloads[0]
+    q2, h2 = sent_payloads[1]
+    assert h1.get("Cache-Control", "").startswith("no-store")
+    assert q1["query"].startswith("/* req_") and q2["query"].startswith("/* req_")
+    assert q1["query"][:22] != q2["query"][:22]
+
+
 @pytest.mark.skipif(
     os.getenv("RUN_LIVE_CLOUD_TESTS") != "1",
     reason="Live Fluxbase Cloud check runs only when RUN_LIVE_CLOUD_TESTS=1",
