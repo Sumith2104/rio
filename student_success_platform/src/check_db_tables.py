@@ -1,5 +1,4 @@
 from student_success_platform.src.fluxbase_client import FluxbaseClient
-import json
 
 client = FluxbaseClient()
 res = client.execute_query("""

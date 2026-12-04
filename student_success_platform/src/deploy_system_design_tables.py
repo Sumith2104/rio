@@ -10,8 +10,6 @@ Deploys tables required by smart-campus-system-design.pdf:
   6. student_study_plans (RAG-generated remediation plans)
 """
 
-import os
-import json
 import logging
 from student_success_platform.src.fluxbase_client import FluxbaseClient
 

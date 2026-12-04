@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Tuple, Dict, Any
 import json
 import joblib
-import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer

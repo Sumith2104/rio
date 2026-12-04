@@ -20,7 +20,7 @@ import math
 import re
 import json
 import logging
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Tuple
 from collections import Counter
 
 # Ensure src in path

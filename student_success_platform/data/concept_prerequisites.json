@@ -1,5 +1,6 @@
 {
-  "@context": "https://w3id.org/okf/v1",
+  "schema_type": "pacd-curriculum-dag/v2.0",
+  "schema_note": "Custom PACD-RAG curriculum prerequisite DAG JSON schema (not an external w3id.org ontology).",
   "course_metadata": {
     "course_code": "AIML-401",
     "course_title": "Machine Learning & Deep Learning Intelligence Systems",
@@ -22,7 +23,7 @@
     "faculty_guide": "Dr Sailaja Thota",
     "total_concepts": 68,
     "total_prerequisite_edges": 112,
-    "description": "Comprehensive, ontology-validated Open Knowledge Format (OKF) academic curriculum graph covering Mathematical Foundations, Classical ML & Ensembles, Deep Neural Architectures, and Explainable AI Systems.",
+    "description": "Custom PACD-RAG curriculum prerequisite DAG covering Mathematical Foundations, Classical ML & Ensembles, Deep Neural Architectures, and Explainable AI Systems.",
     "graph_convention": "Directed edges indicate: source (prerequisite) -> target (dependent concept)"
   },
   "concepts": [

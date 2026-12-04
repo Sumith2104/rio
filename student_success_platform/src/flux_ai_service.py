@@ -18,6 +18,9 @@ import logging
 import requests
 from typing import List, Dict, Any, Optional
 
+from platform_config import DEFAULT_FLUX_MODEL
+from privacy_guard import mask_messages_for_llm
+
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -30,7 +33,7 @@ class FluxAIService:
     """
 
     DEFAULT_BASE_URL = "https://fluxbasedb.me"
-    DEFAULT_MODEL = "flux-flash"
+    DEFAULT_MODEL = DEFAULT_FLUX_MODEL
 
     def __init__(
         self,
@@ -84,17 +87,24 @@ class FluxAIService:
         messages: List[Dict[str, str]],
         model: Optional[str] = None,
         temperature: float = 0.3,
-        max_tokens: int = 400
+        max_tokens: int = 400,
+        student_name: Optional[str] = None,
+        srn: Optional[str] = None,
+        email: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Execute a standard chat completion request using Flux AI Gateway models.
+        Execute a chat completion request using Flux AI Gateway models.
+        PII (student names, SRNs, emails, phone numbers) is masked before egress.
         """
         selected_model = model or self.default_model
+        safe_messages = mask_messages_for_llm(
+            messages, student_name=student_name, srn=srn, email=email
+        )
         payload = {
             "model": selected_model,
-            "messages": messages,
+            "messages": safe_messages,
             "temperature": temperature,
-            "max_tokens": max_tokens
+            "max_tokens": max_tokens,
         }
 
         try:
@@ -252,8 +262,8 @@ class FluxAIService:
 
         user_prompt = (
             f"Generate a concise, 3-point actionable academic remediation plan for:\n"
-            f"- Student: {student_name} (SRN: {srn})\n"
-            f"- Academic Risk Level: {risk_level} ({prob_pct}% dropout probability)\n"
+            f"- Student: [STUDENT] (ID: [STUDENT_ID])\n"
+            f"- Academic Risk Level: {risk_level} ({prob_pct}% proxy score)\n"
             f"- Target Learning Concept: {target_concept}\n"
             f"- Diagnosed Prerequisite Knowledge Gaps: {gaps_str}\n"
             f"- Primary Driving Factors (SHAP XAI): {shap_str}\n\n"
@@ -266,7 +276,9 @@ class FluxAIService:
             {"role": "user", "content": user_prompt}
         ]
 
-        res = self.chat_completion(messages, temperature=0.3, max_tokens=350)
+        res = self.chat_completion(
+            messages, temperature=0.3, max_tokens=350, student_name=student_name, srn=srn
+        )
         return res.get("content", "Pedagogical guidance synthesis unavailable.")
 
     def generate_adaptive_drill_item(

@@ -13,8 +13,7 @@ Purpose:
 """
 
 from pathlib import Path
-from typing import Dict, Any, Tuple, List, Optional
-import json
+from typing import Dict, Any, Tuple, List
 import joblib
 import matplotlib
 matplotlib.use("Agg")
@@ -230,7 +229,7 @@ def generate_shap_report(
     clean_cols = shap_values.feature_names
     top_indices = np.argsort(mean_abs)[::-1][:10]
 
-    report = rf"""# Model Explainability & Feature Attribution Audit Report (SHAP)
+    report = r"""# Model Explainability & Feature Attribution Audit Report (SHAP)
 
 **Project:** AI-Powered Agentic Smart Campus Intelligence & Student Success Platform  
 **Part:** 3 — Model Explainability with SHAP (SHapley Additive exPlanations)  
@@ -242,7 +241,7 @@ def generate_shap_report(
 
 ## 1. Top 10 Global Features Driving Student Risk Predictions
 
-The table below ranks the most influential features across all students, measured by **Mean Absolute SHAP Value** ($\mathbb{{E}}[|\phi_i|]$):
+The table below ranks the most influential features across all students, measured by **Mean Absolute SHAP Value** ($\mathbb{E}[|\phi_i|]$):
 
 | Rank | Feature Name | Mean Absolute SHAP ($|\phi|$) | Observed Real-World Impact on Dropout Risk |
 | :---: | :--- | :---: | :--- |

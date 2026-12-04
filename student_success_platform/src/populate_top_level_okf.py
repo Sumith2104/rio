@@ -1283,7 +1283,7 @@ if __name__ == "__main__":
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
 
-    print(f"Successfully generated Top-Level OKF curriculum specification:")
+    print("Successfully generated Top-Level OKF curriculum specification:")
     print(f"  * Nodes (Concepts): {len(data['concepts'])}")
     print(f"  * Directed Edges (Prerequisites): {len(data['prerequisites'])}")
     print(f"  * Is Strictly Acyclic DAG: {nx.is_directed_acyclic_graph(G)}")

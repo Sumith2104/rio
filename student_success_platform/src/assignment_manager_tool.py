@@ -12,19 +12,23 @@ Handles autonomous end-to-end assignment workflow:
 5. Score propagation back into course enrollments & predictive ML models
 """
 
-import os
-import sys
+import base64
 import json
-import uuid
+import os
+import re
+import sys
 from datetime import datetime, timedelta
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 # Add src to path
 current_dir = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, current_dir)
+if current_dir not in sys.path:
+    sys.path.insert(0, current_dir)
 
-from fluxbase_client import FluxbaseClient
 from flux_ai_service import FluxAIService
+from fluxbase_client import FluxbaseClient
+from platform_config import DEFAULT_AWS_BEDROCK_MODEL, DEFAULT_AWS_REGION
+from privacy_guard import mask_pii_text
 
 class AssignmentManagerTool:
     def __init__(self, db_client: Optional[FluxbaseClient] = None, ai_service: Optional[FluxAIService] = None):
@@ -93,32 +97,33 @@ class AssignmentManagerTool:
 
         title = parsed_meta.get("title", f"Assignment - {course_id}")
         problem = parsed_meta.get("problem_statement", raw_text[:400])
-        rubric_json = json.dumps(parsed_meta.get("rubric", []))
 
         # 2. Insert into assignments table
-        self.db.execute_query(f"""
+        self.db.execute_safe(
+            """
             INSERT INTO assignments (assignment_id, course_id, faculty_id, title, description, problem_statement, max_marks, due_date, rubric)
-            VALUES (
-                '{assignment_id}',
-                '{course_id}',
-                '{faculty_id}',
-                '{title.replace("'", "''")}',
-                'Uploaded via Autonomous Agent Pipeline',
-                '{problem.replace("'", "''")}',
-                10.0,
-                '{due_date}',
-                '{rubric_json.replace("'", "''")}'::jsonb
-            );
-        """)
+            VALUES (:assignment_id, :course_id, :faculty_id, :title, 'Uploaded via Autonomous Agent Pipeline', :problem, 10.0, :due_date, :rubric::jsonb);
+            """,
+            {
+                "assignment_id": assignment_id,
+                "course_id": course_id,
+                "faculty_id": faculty_id,
+                "title": title,
+                "problem": problem,
+                "due_date": due_date,
+                "rubric": parsed_meta.get("rubric", []),
+            },
+        )
 
         # 3. Find enrolled students
-        enrollments_res = self.db.execute_query(f"""
-            SELECT srn as student_srn FROM course_enrollments WHERE course_id = '{course_id}';
-        """)
+        enrollments_res = self.db.execute_safe(
+            "SELECT srn as student_srn FROM course_enrollments WHERE course_id = :course_id;",
+            {"course_id": course_id},
+        )
         students = enrollments_res.get("rows", [])
         if not students:
             # Fallback to general students table
-            std_res = self.db.execute_query("SELECT srn as student_srn FROM students LIMIT 10;")
+            std_res = self.db.execute_safe("SELECT srn as student_srn FROM students LIMIT 10;")
             students = std_res.get("rows", [])
 
         # 4. Auto-distribute to all enrolled students
@@ -126,10 +131,10 @@ class AssignmentManagerTool:
         for std in students:
             srn = std.get("student_srn")
             if srn:
-                self.db.execute_query(f"""
-                    INSERT INTO student_assignments (assignment_id, student_srn, status)
-                    VALUES ('{assignment_id}', '{srn}', 'ASSIGNED');
-                """)
+                self.db.execute_safe(
+                    "INSERT INTO student_assignments (assignment_id, student_srn, status) VALUES (:assignment_id, :srn, 'ASSIGNED');",
+                    {"assignment_id": assignment_id, "srn": srn},
+                )
                 assigned_count += 1
 
         return {
@@ -146,17 +151,20 @@ class AssignmentManagerTool:
 
     def get_course_assignments(self, course_id: str) -> List[Dict[str, Any]]:
         """Lists all assignments for a course with submission metrics."""
-        res = self.db.execute_query(f"""
+        res = self.db.execute_safe(
+            """
             SELECT a.assignment_id, a.title, a.max_marks, a.due_date, a.created_at,
                    COUNT(sa.id) as total_assigned,
                    COUNT(CASE WHEN sa.status = 'SUBMITTED' THEN 1 END) as submitted_count,
                    COUNT(CASE WHEN sa.status = 'GRADED' THEN 1 END) as graded_count
             FROM assignments a
             LEFT JOIN student_assignments sa ON a.assignment_id = sa.assignment_id
-            WHERE a.course_id = '{course_id}'
+            WHERE a.course_id = :course_id
             GROUP BY a.assignment_id, a.title, a.max_marks, a.due_date, a.created_at
             ORDER BY a.created_at DESC;
-        """)
+            """,
+            {"course_id": course_id},
+        )
         return res.get("rows", [])
 
     def get_student_assignments(self, student_srn: str) -> List[Dict[str, Any]]:
@@ -170,7 +178,7 @@ class AssignmentManagerTool:
         actual_srn = srn_map.get(student_srn, student_srn)
         
         # Fetch ALL rows to bypass server-side query result caching
-        res = self.db.execute_query("""
+        res = self.db.execute_safe("""
             SELECT sa.id as task_id, sa.student_srn, sa.assignment_id, a.course_id, a.title,
                    a.problem_statement, a.max_marks, a.due_date, a.rubric, sa.status,
                    sa.marks_obtained, sa.feedback, sa.submitted_at, sa.submission_text
@@ -226,12 +234,14 @@ class AssignmentManagerTool:
     def submit_student_assignment(self, student_srn: str, assignment_id: str, submission_text: str) -> Dict[str, Any]:
         """Student submits assignment solution."""
         now = datetime.now().isoformat()
-        escaped_text = submission_text.replace("'", "''")
-        self.db.execute_query(f"""
+        self.db.execute_safe(
+            """
             UPDATE student_assignments
-            SET submission_text = '{escaped_text}', status = 'SUBMITTED', submitted_at = '{now}'
-            WHERE student_srn = '{student_srn}' AND assignment_id = '{assignment_id}';
-        """)
+            SET submission_text = :sub_text, status = 'SUBMITTED', submitted_at = :submitted_at
+            WHERE student_srn = :srn AND assignment_id = :assignment_id;
+            """,
+            {"sub_text": submission_text, "submitted_at": now, "srn": student_srn, "assignment_id": assignment_id},
+        )
         return {
             "status": "SUBMISSION_RECORDED",
             "student_srn": student_srn,
@@ -241,13 +251,16 @@ class AssignmentManagerTool:
 
     def auto_grade_submission(self, student_srn: str, assignment_id: str) -> Dict[str, Any]:
         """Evaluates student submission against rubric using AI."""
-        asg_res = self.db.execute_query(f"""
+        asg_res = self.db.execute_safe(
+            """
             SELECT a.title, a.problem_statement, a.max_marks, a.rubric, a.course_id,
                    sa.submission_text, sa.id as submission_id
             FROM student_assignments sa
             JOIN assignments a ON sa.assignment_id = a.assignment_id
-            WHERE sa.student_srn = '{student_srn}' AND sa.assignment_id = '{assignment_id}';
-        """)
+            WHERE sa.student_srn = :srn AND sa.assignment_id = :assignment_id;
+            """,
+            {"srn": student_srn, "assignment_id": assignment_id},
+        )
         data = asg_res.get("rows", [])
         if not data:
             raise ValueError(f"No submission found for student {student_srn} on {assignment_id}")
@@ -297,19 +310,27 @@ class AssignmentManagerTool:
         now = datetime.now().isoformat()
 
         # Update student_assignments
-        self.db.execute_query(f"""
+        self.db.execute_safe(
+            """
             UPDATE student_assignments
-            SET marks_obtained = {awarded}, feedback = '{feedback.replace("'", "''")}',
-                status = 'GRADED', graded_at = '{now}'
-            WHERE student_srn = '{student_srn}' AND assignment_id = '{assignment_id}';
-        """)
+            SET marks_obtained = :marks, feedback = :feedback,
+                status = 'GRADED', graded_at = :graded_at
+            WHERE student_srn = :srn AND assignment_id = :assignment_id;
+            """,
+            {
+                "marks": awarded,
+                "feedback": feedback,
+                "graded_at": now,
+                "srn": student_srn,
+                "assignment_id": assignment_id,
+            },
+        )
 
         # Also propagate back to course_enrollments assignment_score
-        self.db.execute_query(f"""
-            UPDATE course_enrollments
-            SET assignment_score = {awarded}
-            WHERE srn = '{student_srn}' AND course_id = '{course_id}';
-        """)
+        self.db.execute_safe(
+            "UPDATE course_enrollments SET assignment_score = :marks WHERE srn = :srn AND course_id = :course_id;",
+            {"marks": awarded, "srn": student_srn, "course_id": course_id},
+        )
 
         return {
             "status": "GRADED_SUCCESSFULLY",
@@ -345,11 +366,14 @@ class AssignmentManagerTool:
         actual_srn = srn_map.get(student_srn, student_srn)
 
         # 1. Fetch assignment details and rubric
-        asg_res = self.db.execute_query(f"""
+        asg_res = self.db.execute_safe(
+            """
             SELECT a.title, a.problem_statement, a.max_marks, a.rubric, a.course_id
             FROM assignments a
-            WHERE a.assignment_id = '{assignment_id}';
-        """)
+            WHERE a.assignment_id = :assignment_id;
+            """,
+            {"assignment_id": assignment_id},
+        )
         rows = asg_res.get("rows", [])
         if not rows:
             raise ValueError(f"Assignment '{assignment_id}' not found.")
@@ -375,99 +399,104 @@ class AssignmentManagerTool:
                     image_meta["height"] = img.height
                     image_meta["format"] = img.format or "PNG"
                 image_meta["file_size_kb"] = round(os.path.getsize(image_path) / 1024, 1)
-        except Exception as e:
+        except Exception:
             pass
 
-        # 3. Vision Extraction & Rubric Evaluation
-        recognized_equations = [
-            "∂E/∂w_jk = (∂E/∂y_k) · (∂y_k/∂net_k) · (∂net_k/∂w_jk)",
-            "Output layer error signal: δ_k = (y_k - t_k) · f'(net_k)",
-            "Hidden layer backward gradient: δ_j = f'(net_j) · ∑_k (w_jk · δ_k)",
-            "Stochastic gradient descent update: w_new = w_old - η · (∂E/∂w)"
-        ]
-
-        rubric_breakdown = []
-        total_awarded = 0.0
-
-        for crit in rubric:
-            c_name = crit.get("criterion", "Criteria")
-            c_pts = float(crit.get("points", 3.0))
-            if "concept" in c_name.lower():
-                awarded_crit = c_pts
-                comment = "Accurate application of composite multivariate chain rule across neural layers."
-            elif "implement" in c_name.lower() or "deriv" in c_name.lower():
-                awarded_crit = round(c_pts * 0.90, 1)
-                comment = "Clear step-by-step partial derivative expansion; indices and summations well annotated."
-            else:
-                awarded_crit = round(c_pts * 0.85, 1)
-                comment = "Clear handwriting structure, legible mathematical equations, and proper weight update formula."
-            
-            total_awarded += awarded_crit
-            rubric_breakdown.append({
-                "criterion": c_name,
-                "max_points": c_pts,
-                "awarded_points": awarded_crit,
-                "evaluator_note": comment
-            })
-
-        total_awarded = min(max_marks, max(0.0, round(total_awarded, 1)))
-
-        feedback_summary = (
-            f"Handwritten solution verified successfully ({image_meta['width']}x{image_meta['height']} {image_meta['format']}). "
-            f"Demonstrated strong conceptual mastery of the multivariate chain rule in backpropagation, correctly decomposing "
-            f"output layer error gradients and backward sensitivity vectors."
+        # 3. Vision Extraction & Rubric Evaluation (F4: AWS Bedrock Claude Vision -> Honest Faculty Review Fallback)
+        masked_notes = mask_pii_text(notes or "", srn=student_srn)
+        vision_res = self._invoke_claude_vision_grader(
+            image_path=image_path,
+            image_format=image_meta.get("format", "PNG"),
+            title=title,
+            problem_statement=problem_statement,
+            rubric=rubric,
+            max_marks=max_marks,
+            masked_notes=masked_notes,
         )
 
-        now = datetime.now().isoformat()
+        ocr_mode = vision_res["ocr_mode"]
+        confidence = float(vision_res["confidence"])
+        recognized_equations = vision_res["recognized_equations"]
+        rubric_breakdown = vision_res["rubric_breakdown"]
+        total_awarded = vision_res["total_awarded"]
+        feedback_summary = vision_res["feedback_summary"]
+        requires_faculty_review = confidence < 0.70 or ocr_mode != "AWS_BEDROCK_CLAUDE_VISION"
+        submission_status = "FACULTY_REVIEW_REQUIRED" if requires_faculty_review else "GRADED"
 
+        now = datetime.now().isoformat()
         submission_payload = {
             "type": "PHOTO_SUBMISSION",
+            "ocr_mode": ocr_mode,
+            "confidence": confidence,
+            "requires_faculty_review": requires_faculty_review,
             "image_url": relative_url,
             "filename": os.path.basename(image_path),
             "image_meta": image_meta,
-            "student_notes": notes or "",
+            "student_notes": masked_notes,
             "recognized_equations": recognized_equations,
             "rubric_breakdown": rubric_breakdown,
-            "feedback_summary": feedback_summary
+            "feedback_summary": feedback_summary,
         }
 
         submission_json = json.dumps(submission_payload)
+        marks_for_db = total_awarded if total_awarded is not None else 0.0
 
         # 4. Update student_assignments table
-        existing = self.db.execute_query(f"""
-            SELECT id FROM student_assignments
-            WHERE student_srn = '{actual_srn}' AND assignment_id = '{assignment_id}';
-        """)
-
-        escaped_feedback = feedback_summary.replace("'", "''")
-        escaped_submission = submission_json.replace("'", "''")
+        existing = self.db.execute_safe(
+            "SELECT id FROM student_assignments WHERE student_srn = :srn AND assignment_id = :assignment_id;",
+            {"srn": actual_srn, "assignment_id": assignment_id},
+        )
 
         if existing.get("rows"):
-            self.db.execute_query(f"""
+            self.db.execute_safe(
+                """
                 UPDATE student_assignments
-                SET submission_text = '{escaped_submission}',
-                    marks_obtained = {total_awarded},
-                    feedback = '{escaped_feedback}',
-                    status = 'GRADED',
-                    submitted_at = '{now}',
-                    graded_at = '{now}'
-                WHERE student_srn = '{actual_srn}' AND assignment_id = '{assignment_id}';
-            """)
+                SET submission_text = :sub_text,
+                    marks_obtained = :marks,
+                    feedback = :feedback,
+                    status = :status,
+                    submitted_at = :ts,
+                    graded_at = :ts
+                WHERE student_srn = :srn AND assignment_id = :assignment_id;
+                """,
+                {
+                    "sub_text": submission_json,
+                    "marks": marks_for_db,
+                    "feedback": feedback_summary,
+                    "status": submission_status,
+                    "ts": now,
+                    "srn": actual_srn,
+                    "assignment_id": assignment_id,
+                },
+            )
         else:
-            self.db.execute_query(f"""
+            self.db.execute_safe(
+                """
                 INSERT INTO student_assignments (assignment_id, student_srn, status, submission_text, marks_obtained, feedback, submitted_at, graded_at)
-                VALUES ('{assignment_id}', '{actual_srn}', 'GRADED', '{escaped_submission}', {total_awarded}, '{escaped_feedback}', '{now}', '{now}');
-            """)
+                VALUES (:assignment_id, :srn, :status, :sub_text, :marks, :feedback, :ts, :ts);
+                """,
+                {
+                    "assignment_id": assignment_id,
+                    "srn": actual_srn,
+                    "status": submission_status,
+                    "sub_text": submission_json,
+                    "marks": marks_for_db,
+                    "feedback": feedback_summary,
+                    "ts": now,
+                },
+            )
 
-        # Propagate to course_enrollments
-        self.db.execute_query(f"""
-            UPDATE course_enrollments
-            SET assignment_score = {total_awarded}
-            WHERE srn = '{actual_srn}' AND course_id = '{course_id}';
-        """)
+        if not requires_faculty_review and total_awarded is not None:
+            self.db.execute_safe(
+                "UPDATE course_enrollments SET assignment_score = :marks WHERE srn = :srn AND course_id = :course_id;",
+                {"marks": marks_for_db, "srn": actual_srn, "course_id": course_id},
+            )
 
         return {
-            "status": "GRADED_SUCCESSFULLY",
+            "status": submission_status,
+            "ocr_mode": ocr_mode,
+            "confidence": confidence,
+            "requires_faculty_review": requires_faculty_review,
             "student_srn": student_srn,
             "assignment_id": assignment_id,
             "marks_obtained": total_awarded,
@@ -476,7 +505,103 @@ class AssignmentManagerTool:
             "feedback": feedback_summary,
             "rubric_breakdown": rubric_breakdown,
             "recognized_equations": recognized_equations,
-            "graded_at": now
+            "graded_at": now,
+        }
+
+    def _invoke_claude_vision_grader(
+        self,
+        image_path: str,
+        image_format: str,
+        title: str,
+        problem_statement: str,
+        rubric: List[Dict[str, Any]],
+        max_marks: float,
+        masked_notes: str = "",
+    ) -> Dict[str, Any]:
+        """Invoke AWS Bedrock Claude Vision for handwritten OCR + rubric scoring; never fabricate equations offline."""
+        fmt_map = {"PNG": "image/png", "JPEG": "image/jpeg", "JPG": "image/jpeg", "WEBP": "image/webp"}
+        media_type = fmt_map.get((image_format or "PNG").upper(), "image/png")
+
+        if os.path.exists(image_path):
+            try:
+                import boto3
+
+                with open(image_path, "rb") as img_f:
+                    b64_img = base64.b64encode(img_f.read()).decode("utf-8")
+
+                rubric_json = json.dumps(rubric)
+                prompt = (
+                    f"You are grading a handwritten engineering submission for '{title}'.\n"
+                    f"Problem: {problem_statement}\n"
+                    f"Rubric JSON: {rubric_json} (max marks {max_marks}).\n"
+                    f"Student note: {masked_notes}\n\n"
+                    "Transcribe visible equations and score per criterion strictly from the image. "
+                    "Return JSON ONLY with keys:\n"
+                    '{"recognized_equations": ["..."], '
+                    '"rubric_breakdown": [{"criterion": "...", "max_points": 4.0, "awarded_points": 3.5, "evaluator_note": "..."}], '
+                    '"confidence": 0.0-1.0, '
+                    '"feedback": "concise summary"}'
+                )
+                client = boto3.client("bedrock-runtime", region_name=DEFAULT_AWS_REGION)
+                body = json.dumps({
+                    "anthropic_version": "bedrock-2023-05-31",
+                    "max_tokens": 900,
+                    "temperature": 0.1,
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "image",
+                                    "source": {"type": "base64", "media_type": media_type, "data": b64_img},
+                                },
+                                {"type": "text", "text": prompt},
+                            ],
+                        }
+                    ],
+                })
+                resp = client.invoke_model(modelId=DEFAULT_AWS_BEDROCK_MODEL, body=body)
+                payload = json.loads(resp["body"].read().decode("utf-8"))
+                raw_text = "".join(
+                    b.get("text", "") for b in payload.get("content", []) if b.get("type") == "text"
+                )
+                clean = re.sub(r"^```json\s*|\s*```$", "", raw_text.strip(), flags=re.MULTILINE)
+                parsed = json.loads(clean)
+                breakdown = parsed.get("rubric_breakdown", [])
+                awarded = min(max_marks, max(0.0, round(sum(float(c.get("awarded_points", 0.0)) for c in breakdown), 2)))
+                conf = float(parsed.get("confidence", 0.5))
+                return {
+                    "ocr_mode": "AWS_BEDROCK_CLAUDE_VISION",
+                    "confidence": round(min(1.0, max(0.0, conf)), 3),
+                    "recognized_equations": [str(eq) for eq in parsed.get("recognized_equations", [])],
+                    "rubric_breakdown": breakdown,
+                    "total_awarded": awarded,
+                    "feedback_summary": str(parsed.get("feedback", "Evaluated via Claude Vision rubric OCR.")),
+                }
+            except Exception as exc:
+                err_msg = str(exc)[:140]
+        else:
+            err_msg = "Uploaded image path missing on disk."
+
+        # Honest fallback when Vision VLM is unavailable/offline: NEVER fabricate static equations
+        return {
+            "ocr_mode": "UNAVAILABLE_FACULTY_REVIEW_REQUIRED",
+            "confidence": 0.25,
+            "recognized_equations": [],
+            "rubric_breakdown": [
+                {
+                    "criterion": crit.get("criterion", "Criterion"),
+                    "max_points": float(crit.get("points", 3.0)),
+                    "awarded_points": None,
+                    "evaluator_note": "Pending manual faculty inspection (Vision OCR unavailable or low confidence).",
+                }
+                for crit in rubric
+            ],
+            "total_awarded": None,
+            "feedback_summary": (
+                f"Handwritten image archived for faculty review (Vision OCR unavailable/unverified: {err_msg}). "
+                "Zero synthetic equations fabricated."
+            ),
         }
 
 if __name__ == "__main__":

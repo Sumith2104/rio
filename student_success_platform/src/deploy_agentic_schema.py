@@ -15,7 +15,6 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, current_dir)
 
 from fluxbase_client import FluxbaseClient
-import json
 
 def deploy_agentic_schema():
     client = FluxbaseClient()

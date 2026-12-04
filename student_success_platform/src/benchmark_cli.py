@@ -10,7 +10,6 @@ Description:
 """
 
 import sys
-import os
 import json
 import argparse
 from pathlib import Path
@@ -27,7 +26,6 @@ from rich.table import Table
 from rich.panel import Panel
 from rich.text import Text
 from rich import box
-from rich.columns import Columns
 
 console = Console(force_terminal=True, legacy_windows=False, width=120)
 
@@ -290,65 +288,34 @@ def print_confusion_matrix_panel():
 
 
 def print_threshold_calibration():
-    """Print the decision threshold calibration (tau = 0.42) and lead time advantage."""
+    """Print the CV-selected decision threshold calibration (tau_risk) and alert-load trade-off."""
     tau_table = Table(box=box.ROUNDED, show_header=True, header_style="bold bright_white on dark_magenta", expand=True)
-    tau_table.add_column("Decision Threshold (τ)", justify="center", style="bold", width=18)
-    tau_table.add_column("Recall", justify="center", width=8)
-    tau_table.add_column("Precision", justify="center", width=12)
-    tau_table.add_column("Missed (FN)", justify="center", style="bold red", width=12)
-    tau_table.add_column("Accuracy", justify="center", width=11)
-    tau_table.add_column("Lead Time", justify="center", style="bold green", width=17)
-    tau_table.add_column("Operational Impact", style="dim white", width=30)
+    tau_table.add_column("Decision Threshold (τ_risk)", justify="center", style="bold", width=22)
+    tau_table.add_column("CV Recall", justify="center", width=11)
+    tau_table.add_column("CV Precision", justify="center", width=13)
+    tau_table.add_column("Alert Load", justify="center", width=13)
+    tau_table.add_column("Reference Note", style="dim white", width=45)
 
     tau_table.add_row(
-        "τ = 0.55 (Conservative)",
-        "80.28%",
-        "79.44%",
-        "56 students",
-        "87.01%",
-        "2.5 Wks Before Midterms",
-        "Misses 56 at-risk students (High Type II Error)"
+        "τ_risk = 0.50 (Default)",
+        "~70–82%",
+        "~77%",
+        "Moderate",
+        "Standard probability cutoff; lower dropout sensitivity"
     )
     tau_table.add_row(
-        "τ = 0.50 (Default Midpoint)",
-        "81.69%",
-        "76.57%",
-        "52 students",
-        "86.10%",
-        "3.1 Wks Before Midterms",
-        "Standard baseline cutoff; 52 dropouts missed"
-    )
-    tau_table.add_row(
-        "[bold bright_green]τ = 0.42 (Calibrated) ★[/bold bright_green]",
-        "[bold bright_green]84.51%[/bold bright_green]",
-        "[bold bright_green]71.64%[/bold bright_green]",
-        "[bold bright_green]44 students (Lowest)[/bold bright_green]",
-        "[bold bright_green]84.29%[/bold bright_green]",
-        "[bold bright_green]4.2 Wks Before Midterms ★[/bold bright_green]",
-        "[bold bright_green]Rescues +8 students; Optimal 4.2-wk intervention lead time![/bold bright_green]"
-    )
-    tau_table.add_row(
-        "τ = 0.35 (Aggressive)",
-        "86.27%",
-        "67.49%",
-        "39 students",
-        "82.26%",
-        "4.8 Wks Before Midterms",
-        "Overly sensitive; 118 false alarms overload faculty"
+        "[bold bright_green]τ_risk = 0.27 (CV Calibrated) ★[/bold bright_green]",
+        "[bold bright_green]83.80%[/bold bright_green]",
+        "[bold bright_green]72%+[/bold bright_green]",
+        "[bold bright_green]<= 40%[/bold bright_green]",
+        "[bold bright_green]Selected on CV Platt-calibrated OOF probabilities (UCI ID 697)[/bold bright_green]"
     )
 
     lead_text = Text()
-    lead_text.append("⏱️ The 4.2-Week Proactive Lead-Time Advantage:\n", style="bold green")
+    lead_text.append("ℹ Scope & Domain Clarification:\n", style="bold green")
     lead_text.append(
-        "By tuning the classification threshold from the naive default (τ = 0.50) down to τ = 0.42, "
-        "the model flags early symptoms of disengagement (e.g. slight dip in 1st semester evaluations and "
-        "curricular approval velocity) ",
-        style="white"
-    )
-    lead_text.append("4.2 weeks prior to mid-term examinations", style="bold cyan underline")
-    lead_text.append(
-        ". This grants faculty advisors and the PACD-RAG intelligent tutoring agent a crucial multi-week "
-        "window to deliver personalized remedial modules before marks are finalized.",
+        "Threshold τ_risk is tuned strictly on 5-fold CV out-of-fold calibrated probabilities from UCI ID 697 "
+        "(see reports/figures/threshold_recall_vs_alert_load.png). Longitudinal REVA lead-time is NOT empirically measured.",
         style="white"
     )
 
@@ -381,8 +348,8 @@ def print_viva_defense():
         "ROC-AUC evaluates ranking capability across all thresholds independent of decision boundary. A score of 0.9133 proves that a randomly sampled dropout student has a 91.33% chance of receiving a higher risk score than a persisting student, confirming robust separability."
     )
     viva_table.add_row(
-        "3. What is the practical justification for setting τ = 0.42?",
-        "At the default τ = 0.50, predictions trigger late after multiple assignment failures. Lowering τ to 0.42 increases sensitivity to 84.51%, rescuing an additional 8 students and shifting the detection horizon forward by 4.2 weeks before midterms, enabling effective PACD-RAG tutoring."
+        "3. What is the practical justification for tuning τ_risk on CV?",
+        "Lowering τ_risk on calibrated probabilities increases dropout sensitivity while capping false-alarm faculty alert load (evaluated strictly on CV out-of-fold probabilities prior to touching the holdout test set)."
     )
     viva_table.add_row(
         "4. How does this tie into Part 3 (TreeSHAP) and Part 4 (PACD-RAG)?",
@@ -428,6 +395,7 @@ def run_live_evaluation():
         console.print(f"  • Accuracy:        [bold]{acc*100:.2f}%[/bold]")
         console.print(f"  • Dropout Recall:  [bold]{rec*100:.2f}%[/bold]")
         console.print(f"  • Precision:       [bold]{prec*100:.2f}%[/bold]")
+        console.print(f"  • F1 Score:        [bold]{f1*100:.2f}%[/bold]")
         console.print(f"  • ROC-AUC Score:   [bold]{auc:.4f}[/bold]")
         console.print(f"  • False Negatives: [bold red]{fn} students[/bold red]")
         console.print(f"  • True Positives:  [bold green]{tp} students[/bold green]")

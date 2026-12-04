@@ -10,7 +10,7 @@ Replaces manual JSON graph authoring with scalable automated curriculum discover
 """
 
 import re
-from typing import Dict, Any, List, Set, Tuple
+from typing import Dict, Any, List
 
 class AutoPrerequisiteExtractor:
     def __init__(self):

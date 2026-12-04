@@ -14,27 +14,36 @@ from datetime import datetime
 import json
 import uuid
 
+from local_state_store import LocalStateStore, state_store
+
+
 class ConversationMemoryService:
-    def __init__(self, max_history_turns: int = 6):
+    """Persists multi-turn dialogue sessions in SQLite WAL (single-host durable store)."""
+
+    def __init__(self, max_history_turns: int = 6, store: Optional[LocalStateStore] = None):
         self.max_history_turns = max_history_turns
-        # In-memory session store (can sync with PostgreSQL/Fluxbase)
-        self.sessions: Dict[str, Dict[str, Any]] = {}
+        self.state = store or state_store
 
     def get_or_create_session(self, student_srn: str, course_id: str, session_id: Optional[str] = None) -> str:
-        """Retrieves an existing session or initializes a new contextual dialogue session."""
-        if not session_id or session_id not in self.sessions:
-            session_id = session_id or f"SES_{student_srn}_{course_id}_{uuid.uuid4().hex[:8]}"
-            self.sessions[session_id] = {
-                "session_id": session_id,
-                "student_srn": student_srn,
-                "course_id": course_id,
-                "created_at": datetime.now().isoformat(),
-                "last_active": datetime.now().isoformat(),
-                "turns": [],
-                "active_topics": [],
-                "misconceptions_identified": [],
-                "turn_count": 0
-            }
+        """Retrieves an existing session from SQLite or initializes a new contextual dialogue session."""
+        if session_id:
+            existing = self.state.get_session(session_id)
+            if existing:
+                return session_id
+        session_id = session_id or f"SES_{student_srn}_{course_id}_{uuid.uuid4().hex[:8]}"
+        now = datetime.now().isoformat()
+        sess = {
+            "session_id": session_id,
+            "student_srn": student_srn,
+            "course_id": course_id,
+            "created_at": now,
+            "last_active": now,
+            "turns": [],
+            "active_topics": [],
+            "misconceptions_identified": [],
+            "turn_count": 0,
+        }
+        self.state.save_session(sess)
         return session_id
 
     def add_interaction(
@@ -45,11 +54,11 @@ class ConversationMemoryService:
         retrieved_contexts: Optional[List[str]] = None,
         faithfulness_score: Optional[float] = None
     ) -> Dict[str, Any]:
-        """Appends a user-assistant dialogue turn to conversational memory."""
-        if session_id not in self.sessions:
+        """Appends a user-assistant dialogue turn to persistent SQLite memory."""
+        sess = self.state.get_session(session_id)
+        if not sess:
             raise ValueError(f"Session {session_id} not found.")
 
-        sess = self.sessions[session_id]
         sess["turn_count"] += 1
         sess["last_active"] = datetime.now().isoformat()
 
@@ -67,6 +76,7 @@ class ConversationMemoryService:
         if len(sess["turns"]) > self.max_history_turns:
             sess["turns"] = sess["turns"][-self.max_history_turns:]
 
+        self.state.save_session(sess)
         return {
             "session_id": session_id,
             "turn_number": sess["turn_count"],
@@ -79,10 +89,10 @@ class ConversationMemoryService:
         Resolves pronouns and context from recent conversation turns to form
         a semantically complete retrieval query for vector search.
         """
-        if session_id not in self.sessions:
+        sess = self.state.get_session(session_id)
+        if not sess:
             return current_query
 
-        sess = self.sessions[session_id]
         recent_turns = sess["turns"][-2:]
         if not recent_turns:
             return current_query
@@ -102,9 +112,10 @@ class ConversationMemoryService:
 
     def get_session_history(self, session_id: str) -> Dict[str, Any]:
         """Returns the complete structured conversation memory for the session."""
-        if session_id not in self.sessions:
+        sess = self.state.get_session(session_id)
+        if not sess:
             return {"error": "Session not found", "session_id": session_id}
-        return self.sessions[session_id]
+        return sess
 
 if __name__ == "__main__":
     mem = ConversationMemoryService()

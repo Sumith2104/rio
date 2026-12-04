@@ -16,7 +16,7 @@ import json
 import logging
 logger = logging.getLogger(__name__)
 from datetime import datetime
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, Optional
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
@@ -41,13 +41,16 @@ class ReportGeneratorTool:
         filepath = os.path.join(self.output_dir, filename)
 
         # Query enrollments
-        res = self.db.execute_query(f"""
+        res = self.db.execute_safe(
+            """
             SELECT e.srn, s.student_name, e.attendance_pct, e.ia1_score, e.ia2_score,
                    e.assignment_score, e.exam_score, e.overall_grade
             FROM course_enrollments e
             LEFT JOIN students s ON e.srn = s.srn
-            WHERE e.course_id = '{course_id}';
-        """)
+            WHERE e.course_id = :course_id;
+            """,
+            {"course_id": course_id},
+        )
         students = res.get("rows", [])
 
         # Calculate statistics
@@ -192,18 +195,19 @@ class ReportGeneratorTool:
         filepath = os.path.join(self.output_dir, filename)
 
         # Retrieve faculty lecture note for grounding
-        res = self.db.execute_query(f"""
+        res = self.db.execute_safe(
+            """
             SELECT title, unit_name, file_name, content_text, uploaded_by_faculty_id
             FROM learning_materials
-            WHERE course_id = '{course_id}'
+            WHERE course_id = :course_id
             ORDER BY created_at DESC
             LIMIT 1;
-        """)
+            """,
+            {"course_id": course_id},
+        )
         fac_row = res.get("rows", [{}])[0] if res.get("rows") else {}
-        fac_title = fac_row.get("title", "Backpropagation & Calculus Foundations Lecture Note")
         fac_unit = fac_row.get("unit_name", "Unit 3: Deep Neural Networks")
         fac_file = fac_row.get("file_name", "backprop_lecture_03.pdf")
-        fac_excerpt = fac_row.get("content_text", "In deep neural networks, backpropagation recursively calculates gradients of the loss function across each hidden layer.")[:280]
 
         doc = SimpleDocTemplate(filepath, pagesize=letter, rightMargin=40, leftMargin=40, topMargin=36, bottomMargin=36)
         styles = getSampleStyleSheet()
@@ -226,16 +230,6 @@ class ReportGeneratorTool:
             textColor=colors.HexColor('#52525b'),
             spaceAfter=10
         )
-        h2_style = ParagraphStyle(
-            'Heading2',
-            parent=styles['Heading2'],
-            fontName='Helvetica-Bold',
-            fontSize=12,
-            leading=15,
-            textColor=colors.HexColor('#09090b'),
-            spaceBefore=10,
-            spaceAfter=5
-        )
         body_style = ParagraphStyle(
             'BodyDark',
             parent=styles['BodyText'],
@@ -244,30 +238,6 @@ class ReportGeneratorTool:
             leading=14,
             textColor=colors.HexColor('#18181b'),
             spaceAfter=7
-        )
-        code_style = ParagraphStyle(
-            'CodeStyle',
-            parent=styles['Code'],
-            fontName='Courier-Bold',
-            fontSize=9,
-            leading=12.5,
-            textColor=colors.HexColor('#000000'),
-            backColor=colors.HexColor('#f4f4f5'),
-            borderPadding=6,
-            spaceAfter=7
-        )
-        callout_style = ParagraphStyle(
-            'Callout',
-            parent=styles['Normal'],
-            fontName='Helvetica-Oblique',
-            fontSize=9,
-            leading=13,
-            textColor=colors.HexColor('#27272a'),
-            backColor=colors.HexColor('#f8fafc'),
-            borderColor=colors.HexColor('#000000'),
-            borderWidth=0.8,
-            borderPadding=7,
-            spaceAfter=8
         )
 
         story = []
@@ -351,11 +321,14 @@ class ReportGeneratorTool:
 
     def compile_faculty_material_pdf(self, material_id: str) -> Dict[str, Any]:
         """Compiles or serves a faculty uploaded learning material as a validated PDF dossier."""
-        res = self.db.execute_query(f"""
+        res = self.db.execute_safe(
+            """
             SELECT material_id, course_id, unit_name, title, file_name, content_text, uploaded_by_faculty_id, created_at
             FROM learning_materials
-            WHERE material_id = '{material_id}';
-        """)
+            WHERE material_id = :material_id;
+            """,
+            {"material_id": material_id},
+        )
         all_rows = res.get("rows", [])
         matched_rows = [r for r in all_rows if r.get("material_id") == material_id]
         if matched_rows:

@@ -173,9 +173,13 @@ async function handleLogin(e) {
     const user = data.user || {};
     const role = (user.role || currentRole).toLowerCase();
     const token = data.access_token || "";
+    const refreshToken = data.refresh_token || "";
 
     localStorage.setItem("auth_token", token);
     localStorage.setItem("auth_role", role);
+    if (typeof window.pacdStoreSessionTokens === "function") {
+      window.pacdStoreSessionTokens(role, token, refreshToken);
+    }
 
     if (role === "student") {
       // Map identifier or entity to anonymous student id
@@ -278,6 +282,7 @@ function showAlert(message, type = "error") {
   if (!alertEl) return;
 
   alertEl.textContent = message;
+  alertEl.style.display = "block";
   alertEl.className = type === "error" ? "auth-alert alert-error" : "auth-alert alert-success";
 }
 
@@ -332,8 +337,12 @@ function resumeActiveSession() {
  */
 function clearActiveSession() {
   localStorage.removeItem("auth_token");
+  localStorage.removeItem("refresh_token");
+  localStorage.removeItem("faculty_auth_token");
+  localStorage.removeItem("faculty_refresh_token");
   localStorage.removeItem("auth_role");
   localStorage.removeItem("auth_user");
+  sessionStorage.clear();
   const sessionBanner = document.getElementById("active-session-banner");
   if (sessionBanner) {
     sessionBanner.classList.remove("visible");
@@ -349,7 +358,7 @@ async function checkSystemHealth() {
   if (!statusPill) return;
 
   try {
-    const res = await fetch(`${API_BASE}/`, { method: "GET" });
+    const res = await fetch(`${API_BASE}/api/health`, { method: "GET" });
     if (res.ok) {
       statusPill.innerHTML = `
         <span class="pulse-dot"></span>

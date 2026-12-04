@@ -18,9 +18,11 @@ of academic curriculum concepts. It models prerequisite dependencies to:
 import os
 import json
 import logging
-from typing import List, Dict, Set, Any, Optional, Tuple
+from typing import List, Dict, Set, Any, Optional
 import networkx as nx
 import matplotlib.pyplot as plt
+
+from platform_config import TAU_MASTERY
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -246,27 +248,20 @@ class PrerequisiteKnowledgeGraph:
     def map_learner_evidence(
         self,
         evidence_dict: Dict[str, float],
-        review_threshold: float = 0.60
+        tau_mastery: float = TAU_MASTERY,
+        review_threshold: Optional[float] = None,
     ) -> Dict[str, Any]:
         """
         Map student assessment evidence (quiz scores / mastery estimates) to concepts.
-        
-        Note on Pedagogy:
-          A score below the threshold indicates formative difficulty requiring
-          concept review; it is never treated as a permanent label of student ability.
-
-        Args:
-            evidence_dict: Mapping of concept_id -> score (0.0 to 1.0, or 0 to 100).
-            review_threshold: Normalized threshold below which review is recommended.
-
-        Returns:
-            Structured diagnostic summary.
+        Non-punitive policy: scores below tau_mastery trigger concept review.
         """
+        threshold = review_threshold if review_threshold is not None else tau_mastery
         diagnostics = {
             "proficient_concepts": [],
             "needs_review_concepts": [],
             "concept_scores": {},
-            "threshold_used": review_threshold
+            "threshold_used": threshold,
+            "tau_mastery": threshold,
         }
 
         for cid, raw_score in evidence_dict.items():
@@ -274,7 +269,6 @@ class PrerequisiteKnowledgeGraph:
                 logger.warning(f"Concept '{cid}' in evidence not found in curriculum graph. Skipping.")
                 continue
 
-            # Normalize to 0.0 - 1.0 if entered as 0 - 100
             score = raw_score / 100.0 if raw_score > 1.0 else raw_score
             diagnostics["concept_scores"][cid] = round(score, 3)
 
@@ -283,10 +277,11 @@ class PrerequisiteKnowledgeGraph:
                 "id": cid,
                 "name": concept_name,
                 "score": round(score, 3),
-                "unit": self.concept_catalog[cid].get("unit", "")
+                "unit": self.concept_catalog[cid].get("unit", ""),
+                "tau_mastery": threshold,
             }
 
-            if score < review_threshold:
+            if score < threshold:
                 item["status"] = "Needs Review"
                 diagnostics["needs_review_concepts"].append(item)
             else:
@@ -550,14 +545,14 @@ class PrerequisiteKnowledgeGraph:
 
     def export_to_okf_jsonld(self) -> Dict[str, Any]:
         """
-        Export curriculum graph into Open Knowledge Format (OKF) standard JSON-LD
-        for semantic web inter-operability, LMS portability, and academic data sharing.
+        Export curriculum graph into custom PACD-DAG JSON-LD format (local schema)
+        for internal LMS portability and academic data sharing.
         """
         nodes_ld = []
         for c_id, c in self.concept_catalog.items():
             nodes_ld.append({
                 "@id": f"concept:{c_id}",
-                "@type": "okf:CurriculumConcept",
+                "@type": "pacd:CurriculumConcept",
                 "name": c.get("name"),
                 "module": c.get("unit"),
                 "level": c.get("level"),
@@ -573,7 +568,7 @@ class PrerequisiteKnowledgeGraph:
         edges_ld = []
         for u, v, d in self.graph.edges(data=True):
             edges_ld.append({
-                "@type": "okf:PrerequisiteDependency",
+                "@type": "pacd:PrerequisiteDependency",
                 "source": f"concept:{u}",
                 "target": f"concept:{v}",
                 "dependencyType": d.get("relationship_type", "hard_prerequisite"),
@@ -582,9 +577,10 @@ class PrerequisiteKnowledgeGraph:
             })
 
         return {
+            "schema_type": "pacd-curriculum-dag/v2.0",
             "@context": {
-                "okf": "https://w3id.org/okf/v1#",
-                "concept": "https://w3id.org/okf/concept/",
+                "pacd": "https://pacd.local/curriculum-dag/v2#",
+                "concept": "https://pacd.local/curriculum-dag/v2/concept/",
                 "name": "http://schema.org/name",
                 "description": "http://schema.org/description"
             },
@@ -831,7 +827,6 @@ class PrerequisiteKnowledgeGraph:
 
 # Self-contained CLI execution demonstration
 if __name__ == "__main__":
-    import sys
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     json_file = os.path.join(base_dir, "data", "concept_prerequisites.json")
     
@@ -842,13 +837,13 @@ if __name__ == "__main__":
     pkg = PrerequisiteKnowledgeGraph(json_file)
     val = pkg.validate_graph()
 
-    print(f"\n1. Graph Architecture:")
+    print("\n1. Graph Architecture:")
     print(f"   * Total Academic Concepts (Nodes): {val['num_nodes']}")
     print(f"   * Total Prerequisite Dependencies (Edges): {val['num_edges']}")
     print(f"   * Is Valid Directed Acyclic Graph (DAG): {val['is_valid_dag']}")
     print(f"   * Zero Cycles Detected: {not val['has_cycles']}")
 
-    print(f"\n2. Global Pedagogical Learning Sequence (Topological Order):")
+    print("\n2. Global Pedagogical Learning Sequence (Topological Order):")
     for i, cid in enumerate(val["topological_order"][:6], 1):
         print(f"   {i}. [{cid}] {pkg.concept_catalog[cid]['name']}")
     print("   ... (truncated for brevity)")
@@ -879,7 +874,7 @@ if __name__ == "__main__":
     print(f"   * Formative Weak Concepts Identified: {weak_ids}")
 
     gap_analysis = pkg.trace_prerequisite_gaps("DL_NN_TRAIN", weak_ids)
-    print(f"\n   * Diagnosed Root-Cause Prerequisite Gaps for 'DL_NN_TRAIN':")
+    print("\n   * Diagnosed Root-Cause Prerequisite Gaps for 'DL_NN_TRAIN':")
     for step in gap_analysis["remediation_pathway"]:
         print(f"     Step {step['step']}: [{step['concept_id']}] {step['name']} ({step['unit']})")
     print(f"\n   * Pedagogical Guidance:\n     \"{gap_analysis['pedagogical_explanation']}\"")

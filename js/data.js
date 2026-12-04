@@ -17,10 +17,10 @@ const PLATFORM_CONFIG = {
   },
   aiEngine: {
     version: "v2.4-Hybrid",
-    activeModels: ["Conv-LSTM (Temporal)", "CatBoost (Tree-Ensemble)", "SAL&EC-BP (Context-Aware)", "DiCE (Counterfactuals)"],
-    leadTimeWeeks: 4.2,
-    accuracy: 94.6,
-    aucScore: 0.965
+    activeModels: ["OLS Velocity Heuristic", "Logistic Regression + Platt (UCI ID 697)", "CatBoost (Tree-Ensemble)", "DiCE-Inspired Grid Recourse"],
+    literatureReferenceLeadTimeWeeks: 4.2,
+    uciHoldoutAuc: 0.9140,
+    dataOriginNote: "Demo dashboard seed records; live predictions operate via /api/student and /api/faculty."
   }
 };
 
@@ -312,7 +312,7 @@ const STUDENTS_DATABASE = [
     assignmentLatenessDays: 3.5,
     lastActiveDate: "4 days ago",
     primaryRiskFactor: "Severe drop in LMS engagement & quiz incompletion",
-    trajectory: [28, 35, 42, 58, 72, 81, 89], // Week 1 to 7 Conv-LSTM trend
+    trajectory: [28, 35, 42, 58, 72, 81, 89], // Demo OLS velocity risk trend (synthetic seed)
     shapAttribution: [
       { feature: "Quiz Completion (<40%)", impact: 34, type: "negative" },
       { feature: "VLE Study Hours (2.1h/wk)", impact: 29, type: "negative" },
@@ -328,7 +328,7 @@ const STUDENTS_DATABASE = [
     interventionStatus: "Intervention Scheduled",
     mentorAssigned: "Dr. Ramesh Babu (SCIT)",
     interventionLog: [
-      { date: "Oct 19, 2026", note: "Early-warning trigger: 3 consecutive missed quizzes.", author: "Automated Conv-LSTM Alert" },
+      { date: "Oct 19, 2026", note: "Early-warning trigger: 3 consecutive missed quizzes.", author: "Automated OLS Velocity Alert" },
       { date: "Oct 21, 2026", note: "Faculty mentor scheduled 1-on-1 counseling session for Oct 24.", author: "Dr. Ramesh Babu" }
     ]
   },
@@ -639,7 +639,7 @@ const CAMPUS_ANALYTICS = {
   activeInterventions: 42,
   resolvedInterventionsThisMonth: 86,
   interventionsSuccessRate: 91.8,
-  averageLeadTimeWeeks: 4.2,
+  averageLeadTimeWeeks: null, // Literature benchmark (Chen et al. 2022) only — unmeasured on REVA cohort
   departmentBreakdown: [
     { department: "B.Tech AI & ML", total: 420, high: 21, medium: 52, low: 347, avgRisk: 28.4 },
     { department: "B.Tech CSE", total: 540, high: 24, medium: 72, low: 444, avgRisk: 27.2 },

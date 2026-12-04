@@ -11,7 +11,6 @@ and synthesizes personalized remedial study plans.
 
 import os
 import sys
-import json
 from typing import Dict, Any, List, Optional
 
 # Add src to path
@@ -19,13 +18,15 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, current_dir)
 
 from fluxbase_client import FluxbaseClient
+from platform_config import TAU_RISK
+from sql_builder import build_safe_update
 from weak_topic_rag_engine import WeakTopicRAGEngine
 
 class AcademicIngestTool:
     def __init__(self, db_client: Optional[FluxbaseClient] = None, rag_engine: Optional[WeakTopicRAGEngine] = None):
         self.db = db_client or FluxbaseClient()
         self.weak_rag = rag_engine or WeakTopicRAGEngine()
-        self.decision_threshold = 0.42
+        self.decision_threshold = TAU_RISK
 
     def _extract_srn(self, record: Dict[str, Any]) -> Optional[str]:
         """Robustly finds student SRN from various common column names."""
@@ -63,11 +64,14 @@ class AcademicIngestTool:
 
             if att_val is not None:
                 att_val = min(100.0, max(0.0, att_val))
-                self.db.execute_query(f"""
+                self.db.execute_safe(
+                    """
                     UPDATE course_enrollments
-                    SET attendance_pct = {att_val}
-                    WHERE srn = '{srn}' AND course_id = '{course_id}';
-                """)
+                    SET attendance_pct = :att_val
+                    WHERE srn = :srn AND course_id = :course_id;
+                    """,
+                    {"att_val": att_val, "srn": srn, "course_id": course_id},
+                )
                 updated += 1
 
                 if att_val < 75.0:
@@ -114,18 +118,22 @@ class AcademicIngestTool:
                     except ValueError:
                         pass
 
-            set_clauses = []
+            updates: Dict[str, Any] = {}
             if ia1 is not None:
-                set_clauses.append(f"ia1_score = {ia1}")
+                updates["ia1_score"] = ia1
             if ia2 is not None:
-                set_clauses.append(f"ia2_score = {ia2}")
+                updates["ia2_score"] = ia2
 
-            if set_clauses:
-                self.db.execute_query(f"""
-                    UPDATE course_enrollments
-                    SET {', '.join(set_clauses)}
-                    WHERE srn = '{srn}' AND course_id = '{course_id}';
-                """)
+            if updates:
+                safe_sql = build_safe_update(
+                    table="course_enrollments",
+                    updates=updates,
+                    where_col="srn",
+                    where_val=srn,
+                    allowed_tables={"course_enrollments"},
+                    allowed_cols={"srn", "ia1_score", "ia2_score"},
+                ).rstrip(";") + " AND course_id = :course_id;"
+                self.db.execute_safe(safe_sql, {"course_id": course_id})
                 updated += 1
 
                 # Check if remedial plan should be generated (if average marks < 15 / 30)
@@ -174,11 +182,14 @@ class AcademicIngestTool:
                 elif exam_score >= 50: grade = "D"
                 else: grade = "F"
 
-                self.db.execute_query(f"""
+                self.db.execute_safe(
+                    """
                     UPDATE course_enrollments
-                    SET exam_score = {exam_score}, overall_grade = '{grade}'
-                    WHERE srn = '{srn}' AND course_id = '{course_id}';
-                """)
+                    SET exam_score = :exam_score, overall_grade = :grade
+                    WHERE srn = :srn AND course_id = :course_id;
+                    """,
+                    {"exam_score": exam_score, "grade": grade, "srn": srn, "course_id": course_id},
+                )
                 updated += 1
 
         return {

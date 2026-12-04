@@ -9,14 +9,18 @@ video playback, lecture note downloads, assignment submission latency, and quiz 
 Engineers behavioral engagement velocity features to complement classroom attendance.
 """
 
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, Optional
 from datetime import datetime
 import numpy as np
 
+from local_state_store import LocalStateStore, state_store
+
+
 class LMSEngagementService:
-    def __init__(self):
-        # In-memory storage for raw telemetry events (keyed by student_srn)
-        self.events_db: Dict[str, List[Dict[str, Any]]] = {}
+    """Persists VLE/LMS interaction telemetry in SQLite WAL (single-host durable store)."""
+
+    def __init__(self, store: Optional[LocalStateStore] = None):
+        self.state = store or state_store
 
     def ingest_event(
         self,
@@ -25,31 +29,29 @@ class LMSEngagementService:
         course_id: str,
         metadata: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
-        """Ingests a single atomic learning interaction event."""
+        """Ingests a single atomic learning interaction event into SQLite WAL."""
         valid_events = {"LOGIN", "VIDEO_WATCH", "RESOURCE_DOWNLOAD", "QUIZ_ATTEMPT", "ASSIGNMENT_SUBMISSION", "FORUM_POST"}
         if event_type.upper() not in valid_events:
             raise ValueError(f"Invalid event_type {event_type}. Allowed: {valid_events}")
 
         event = {
             "timestamp": datetime.now().isoformat(),
-            "student_srn": student_srn,
+            "student_srn": student_srn.upper(),
             "event_type": event_type.upper(),
             "course_id": course_id,
             "metadata": metadata or {}
         }
-        
-        self.events_db.setdefault(student_srn, []).append(event)
+
+        total_count = self.state.append_lms_event(event)
         return {
             "status": "RECORDED",
             "event_type": event["event_type"],
-            "total_student_events": len(self.events_db[student_srn])
+            "total_student_events": total_count
         }
 
     def compute_engagement_profile(self, student_srn: str, course_id: Optional[str] = None) -> Dict[str, Any]:
-        """Calculates normalized behavioral metrics from ingested telemetry."""
-        events = self.events_db.get(student_srn, [])
-        if course_id:
-            events = [e for e in events if e.get("course_id") == course_id]
+        """Calculates normalized behavioral metrics from persisted LMS telemetry."""
+        events = self.state.get_lms_events(student_srn.upper(), course_id=course_id)
 
         if not events:
             # Baseline default profile when no LMS telemetry exists yet

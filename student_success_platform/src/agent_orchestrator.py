@@ -12,7 +12,6 @@ RAG Engines, Rubric Builders, and PDF Report Generators.
 
 import os
 import sys
-import json
 import uuid
 from datetime import datetime
 from typing import Dict, Any, List, Optional
@@ -63,24 +62,24 @@ class AgentOrchestrator:
 
         # Initialize job in DB
         self._log_step(steps_log, "INITIALIZATION", f"Received upload '{filename}' for course {course_id}")
-        self.db.execute_query(f"""
+        self.db.execute_safe(
+            """
             INSERT INTO agent_execution_jobs (job_id, faculty_id, course_id, original_filename, detected_type, status, steps_log)
-            VALUES (
-                '{job_id}',
-                '{faculty_id}',
-                '{course_id}',
-                '{filename}',
-                'ANALYZING',
-                'PROCESSING',
-                '{json.dumps(steps_log).replace("'", "''")}'::jsonb
-            );
-        """)
+            VALUES (:job_id, :faculty_id, :course_id, :filename, 'ANALYZING', 'PROCESSING', :steps_log::jsonb);
+            """,
+            {
+                "job_id": job_id,
+                "faculty_id": faculty_id,
+                "course_id": course_id,
+                "filename": filename,
+                "steps_log": steps_log,
+            },
+        )
 
         try:
             # 1. PERCEIVE & PARSE
             self._log_step(steps_log, "PERCEPTION", f"Invoking FileParserTool on '{filename}'")
             parsed = self.parser.parse_file(file_path)
-            file_type = parsed.get("file_type")
             classification = parsed.get("classification", {})
             doc_type = classification.get("detected_type", "GENERAL_ACADEMIC_DOCUMENT")
             target_tool = classification.get("target_tool", "syllabus_indexer_tool")
@@ -93,11 +92,14 @@ class AgentOrchestrator:
             )
 
             # Update detected type in DB
-            self.db.execute_query(f"""
+            self.db.execute_safe(
+                """
                 UPDATE agent_execution_jobs
-                SET detected_type = '{doc_type}'
-                WHERE job_id = '{job_id}';
-            """)
+                SET detected_type = :doc_type
+                WHERE job_id = :job_id;
+                """,
+                {"doc_type": doc_type, "job_id": job_id},
+            )
 
             action_result = {}
 
@@ -204,45 +206,60 @@ class AgentOrchestrator:
             }
 
             # Update DB with final status and log
-            self.db.execute_query(f"""
+            self.db.execute_safe(
+                """
                 UPDATE agent_execution_jobs
                 SET status = 'COMPLETED',
-                    completed_at = '{now_iso}',
-                    steps_log = '{json.dumps(steps_log).replace("'", "''")}'::jsonb,
-                    result_summary = '{json.dumps(summary).replace("'", "''")}'::jsonb
-                WHERE job_id = '{job_id}';
-            """)
+                    completed_at = :completed_at,
+                    steps_log = :steps_log::jsonb,
+                    result_summary = :result_summary::jsonb
+                WHERE job_id = :job_id;
+                """,
+                {
+                    "completed_at": now_iso,
+                    "steps_log": steps_log,
+                    "result_summary": summary,
+                    "job_id": job_id,
+                },
+            )
 
             return summary
 
         except Exception as e:
             now_iso = datetime.now().isoformat()
             self._log_step(steps_log, "ERROR", f"Agent encountered an exception: {str(e)}")
-            self.db.execute_query(f"""
+            self.db.execute_safe(
+                """
                 UPDATE agent_execution_jobs
                 SET status = 'FAILED',
-                    completed_at = '{now_iso}',
-                    steps_log = '{json.dumps(steps_log).replace("'", "''")}'::jsonb
-                WHERE job_id = '{job_id}';
-            """)
+                    completed_at = :completed_at,
+                    steps_log = :steps_log::jsonb
+                WHERE job_id = :job_id;
+                """,
+                {"completed_at": now_iso, "steps_log": steps_log, "job_id": job_id},
+            )
             raise e
 
     def get_job_status(self, job_id: str) -> Optional[Dict[str, Any]]:
         """Returns the real-time execution log and status of an agent job."""
-        res = self.db.execute_query(f"""
-            SELECT * FROM agent_execution_jobs WHERE job_id = '{job_id}';
-        """)
+        res = self.db.execute_safe(
+            "SELECT * FROM agent_execution_jobs WHERE job_id = :job_id;",
+            {"job_id": job_id},
+        )
         rows = res.get("rows", [])
         return rows[0] if rows else None
 
     def list_recent_jobs(self, limit: int = 10) -> List[Dict[str, Any]]:
         """Lists recent agent execution runs for the faculty portal."""
-        res = self.db.execute_query(f"""
+        res = self.db.execute_safe(
+            """
             SELECT job_id, faculty_id, course_id, original_filename, detected_type, status, created_at, completed_at
             FROM agent_execution_jobs
             ORDER BY created_at DESC
-            LIMIT {limit};
-        """)
+            LIMIT :limit_n;
+            """,
+            {"limit_n": max(1, min(100, int(limit)))},
+        )
         return res.get("rows", [])
 
 if __name__ == "__main__":

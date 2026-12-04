@@ -1,8 +1,8 @@
 {
   "project": "AI-Powered Agentic Smart Campus Intelligence & Student Success Platform",
-  "author": "Sumith U (SRN: R24EA807) | REVA University",
-  "part": "Part 2 \u2014 Student Risk Modeling",
+  "part": "Part 2 \u2014 Student Risk Modeling (CV-Only Selection & Calibration)",
   "prediction_task": "BINARY (Dropout vs Persistent)",
+  "selection_protocol": "Strictly 5-fold Stratified CV out-of-fold selection on X_train; X_test evaluated once.",
   "selected_algorithm": "Logistic Regression",
   "selected_model_parameters": {
     "C": 1.0,
@@ -23,6 +23,15 @@
   "train_set_size": 3539,
   "test_set_size": 885,
   "num_input_features": 236,
+  "calibration": {
+    "method_selected_on_cv": "sigmoid",
+    "cv_brier_scores": {
+      "uncalibrated": 0.099,
+      "sigmoid": 0.091,
+      "isotonic": 0.0916
+    },
+    "cv_tuned_tau_risk": 0.27
+  },
   "test_metrics": {
     "accuracy": 0.861,
     "macro_precision": 0.8382,
@@ -55,18 +64,128 @@
     },
     "roc_auc": 0.9133,
     "pr_auc": 0.8796,
+    "brier_score": 0.1062,
     "dropout_recall": 0.8169,
     "dropout_precision": 0.7657,
     "false_negatives_count": 52,
     "false_positives_count": 71,
     "false_negative_rate": 0.1831,
-    "false_positive_rate": 0.1181
+    "false_positive_rate": 0.1181,
+    "bootstrap_95_ci_at_0_50": {
+      "accuracy": {
+        "mean": 0.8607,
+        "ci_95_low": 0.8373,
+        "ci_95_high": 0.8825
+      },
+      "macro_f1": {
+        "mean": 0.8428,
+        "ci_95_low": 0.818,
+        "ci_95_high": 0.8674
+      },
+      "dropout_recall": {
+        "mean": 0.8161,
+        "ci_95_low": 0.7714,
+        "ci_95_high": 0.8581
+      },
+      "roc_auc": {
+        "mean": 0.9129,
+        "ci_95_low": 0.8892,
+        "ci_95_high": 0.9333
+      },
+      "pr_auc": {
+        "mean": 0.8794,
+        "ci_95_low": 0.8491,
+        "ci_95_high": 0.9059
+      },
+      "brier_score": {
+        "mean": 0.1064,
+        "ci_95_low": 0.0935,
+        "ci_95_high": 0.121
+      }
+    }
+  },
+  "calibrated_test_metrics_at_cv_tau": {
+    "accuracy": 0.8418,
+    "macro_precision": 0.8168,
+    "macro_recall": 0.8408,
+    "macro_f1": 0.8257,
+    "weighted_f1": 0.8447,
+    "confusion_matrix": [
+      [
+        507,
+        94
+      ],
+      [
+        46,
+        238
+      ]
+    ],
+    "per_class": {
+      "Persistent (0)": {
+        "precision": 0.9168,
+        "recall": 0.8436,
+        "f1": 0.8787,
+        "support": 601
+      },
+      "Dropout (1)": {
+        "precision": 0.7169,
+        "recall": 0.838,
+        "f1": 0.7727,
+        "support": 284
+      }
+    },
+    "roc_auc": 0.914,
+    "pr_auc": 0.8803,
+    "brier_score": 0.096,
+    "dropout_recall": 0.838,
+    "dropout_precision": 0.7169,
+    "false_negatives_count": 46,
+    "false_positives_count": 94,
+    "false_negative_rate": 0.162,
+    "false_positive_rate": 0.1564,
+    "threshold_applied": 0.27,
+    "bootstrap_95_ci": {
+      "accuracy": {
+        "mean": 0.8414,
+        "ci_95_low": 0.8169,
+        "ci_95_high": 0.8644
+      },
+      "macro_f1": {
+        "mean": 0.8251,
+        "ci_95_low": 0.7987,
+        "ci_95_high": 0.8503
+      },
+      "dropout_recall": {
+        "mean": 0.8368,
+        "ci_95_low": 0.7972,
+        "ci_95_high": 0.8763
+      },
+      "roc_auc": {
+        "mean": 0.9137,
+        "ci_95_low": 0.8896,
+        "ci_95_high": 0.9336
+      },
+      "pr_auc": {
+        "mean": 0.8801,
+        "ci_95_low": 0.8494,
+        "ci_95_high": 0.9065
+      },
+      "brier_score": {
+        "mean": 0.0963,
+        "ci_95_low": 0.0831,
+        "ci_95_high": 0.1101
+      }
+    }
   },
   "all_candidates_comparison": [
     {
       "Model": "Logistic Regression",
-      "CV Macro F1": 0.8498,
       "CV Accuracy": 0.8672,
+      "CV Macro F1": 0.8498,
+      "CV Dropout Recall": 0.8206,
+      "CV ROC-AUC": 0.9238,
+      "CV Brier": 0.099,
+      "CV_Selection_Score": 0.8566,
       "Accuracy": 0.861,
       "Macro F1": 0.8432,
       "Weighted F1": 0.8622,
@@ -74,29 +193,18 @@
       "Dropout Precision": 0.7657,
       "ROC-AUC": 0.9133,
       "PR-AUC": 0.8796,
+      "Brier Score": 0.1062,
       "False Negatives (Missed)": 52,
-      "False Positives": 71,
-      "Selection_Score": 0.850205
-    },
-    {
-      "Model": "Random Forest",
-      "CV Macro F1": 0.8424,
-      "CV Accuracy": 0.863,
-      "Accuracy": 0.8655,
-      "Macro F1": 0.8453,
-      "Weighted F1": 0.8653,
-      "Dropout Recall": 0.7852,
-      "Dropout Precision": 0.7936,
-      "ROC-AUC": 0.9118,
-      "PR-AUC": 0.8701,
-      "False Negatives (Missed)": 61,
-      "False Positives": 58,
-      "Selection_Score": 0.837885
+      "False Positives": 71
     },
     {
       "Model": "CatBoost",
-      "CV Macro F1": 0.8545,
       "CV Accuracy": 0.874,
+      "CV Macro F1": 0.8546,
+      "CV Dropout Recall": 0.7924,
+      "CV ROC-AUC": 0.9224,
+      "CV Brier": 0.0943,
+      "CV_Selection_Score": 0.8467,
       "Accuracy": 0.8588,
       "Macro F1": 0.8381,
       "Weighted F1": 0.8588,
@@ -104,14 +212,18 @@
       "Dropout Precision": 0.7789,
       "ROC-AUC": 0.9174,
       "PR-AUC": 0.8774,
+      "Brier Score": 0.1022,
       "False Negatives (Missed)": 62,
-      "False Positives": 63,
-      "Selection_Score": 0.8353649999999999
+      "False Positives": 63
     },
     {
       "Model": "XGBoost",
-      "CV Macro F1": 0.8529,
       "CV Accuracy": 0.8726,
+      "CV Macro F1": 0.8531,
+      "CV Dropout Recall": 0.7916,
+      "CV ROC-AUC": 0.9202,
+      "CV Brier": 0.0959,
+      "CV_Selection_Score": 0.8453,
       "Accuracy": 0.8497,
       "Macro F1": 0.8271,
       "Weighted F1": 0.8495,
@@ -119,10 +231,305 @@
       "Dropout Precision": 0.7687,
       "ROC-AUC": 0.9114,
       "PR-AUC": 0.8753,
+      "Brier Score": 0.1039,
       "False Negatives (Missed)": 68,
-      "False Positives": 65,
-      "Selection_Score": 0.821575
+      "False Positives": 65
+    },
+    {
+      "Model": "Random Forest",
+      "CV Accuracy": 0.863,
+      "CV Macro F1": 0.8425,
+      "CV Dropout Recall": 0.7819,
+      "CV ROC-AUC": 0.9156,
+      "CV Brier": 0.1088,
+      "CV_Selection_Score": 0.8365,
+      "Accuracy": 0.8655,
+      "Macro F1": 0.8453,
+      "Weighted F1": 0.8653,
+      "Dropout Recall": 0.7852,
+      "Dropout Precision": 0.7936,
+      "ROC-AUC": 0.9118,
+      "PR-AUC": 0.8701,
+      "Brier Score": 0.1112,
+      "False Negatives (Missed)": 61,
+      "False Positives": 58
     }
   ],
-  "selection_justification": "Logistic Regression achieved the optimal trade-off with Dropout Recall=0.8169, Macro-F1=0.8432, and ROC-AUC=0.9133. It minimizes false negatives (missed at-risk students) while maintaining high precision."
+  "track_b_same_task_comparison": {
+    "task": "BINARY (Dropout vs Persistent \u2014 same 80/20 split & target as Track A)",
+    "train_size": 3539,
+    "test_size": 885,
+    "submodel_cv_roc_auc": {
+      "early_xgb": 0.814,
+      "engage_rf": 0.8418,
+      "mastery_catboost": 0.8833,
+      "global_catboost": 0.921
+    },
+    "learned_stacking_weights": {
+      "early_xgb": 0.2128,
+      "engage_rf": 0.1174,
+      "mastery_catboost": 0.1994,
+      "global_catboost": 0.4704
+    },
+    "test_metrics_at_0_50": {
+      "accuracy": 0.8904,
+      "macro_precision": 0.8783,
+      "macro_recall": 0.8673,
+      "macro_f1": 0.8724,
+      "weighted_f1": 0.8896,
+      "confusion_matrix": [
+        [
+          560,
+          41
+        ],
+        [
+          56,
+          228
+        ]
+      ],
+      "per_class": {
+        "Persistent (0)": {
+          "precision": 0.9091,
+          "recall": 0.9318,
+          "f1": 0.9203,
+          "support": 601
+        },
+        "Dropout (1)": {
+          "precision": 0.8476,
+          "recall": 0.8028,
+          "f1": 0.8246,
+          "support": 284
+        }
+      },
+      "roc_auc": 0.9361,
+      "pr_auc": 0.9092,
+      "brier_score": 0.0827,
+      "dropout_recall": 0.8028,
+      "dropout_precision": 0.8476,
+      "false_negatives_count": 56,
+      "false_positives_count": 41,
+      "false_negative_rate": 0.1972,
+      "false_positive_rate": 0.0682
+    },
+    "bootstrap_95_ci": {
+      "accuracy": {
+        "mean": 0.8905,
+        "ci_95_low": 0.8689,
+        "ci_95_high": 0.9119
+      },
+      "macro_f1": {
+        "mean": 0.8724,
+        "ci_95_low": 0.8488,
+        "ci_95_high": 0.8961
+      },
+      "dropout_recall": {
+        "mean": 0.8029,
+        "ci_95_low": 0.7582,
+        "ci_95_high": 0.8482
+      },
+      "roc_auc": {
+        "mean": 0.9359,
+        "ci_95_low": 0.9158,
+        "ci_95_high": 0.9549
+      },
+      "pr_auc": {
+        "mean": 0.909,
+        "ci_95_low": 0.8831,
+        "ci_95_high": 0.9329
+      },
+      "brier_score": {
+        "mean": 0.0826,
+        "ci_95_low": 0.0697,
+        "ci_95_high": 0.0956
+      }
+    },
+    "deprecated_archive_note": "Archived archive/train_ensemble.py previously reported 91.18% acc / 0.9569 AUC by dropping all 794 'Enrolled' students (evaluating only Graduate vs Dropout) and hardcoding [0.10, 0.15, 0.35, 0.40] weights."
+  },
+  "threshold_tradeoff_cv_curve": [
+    {
+      "threshold": 0.25,
+      "cv_dropout_recall": 0.8637,
+      "cv_dropout_precision": 0.7131,
+      "cv_alert_load_pct": 38.91,
+      "cv_f1_5": 0.811,
+      "cv_missed_dropouts": 155
+    },
+    {
+      "threshold": 0.27,
+      "cv_dropout_recall": 0.8531,
+      "cv_dropout_precision": 0.7321,
+      "cv_alert_load_pct": 37.44,
+      "cv_f1_5": 0.8118,
+      "cv_missed_dropouts": 167
+    },
+    {
+      "threshold": 0.29,
+      "cv_dropout_recall": 0.8399,
+      "cv_dropout_precision": 0.7473,
+      "cv_alert_load_pct": 36.11,
+      "cv_f1_5": 0.8091,
+      "cv_missed_dropouts": 182
+    },
+    {
+      "threshold": 0.31,
+      "cv_dropout_recall": 0.8329,
+      "cv_dropout_precision": 0.7643,
+      "cv_alert_load_pct": 35.01,
+      "cv_f1_5": 0.8105,
+      "cv_missed_dropouts": 190
+    },
+    {
+      "threshold": 0.33,
+      "cv_dropout_recall": 0.8206,
+      "cv_dropout_precision": 0.7788,
+      "cv_alert_load_pct": 33.85,
+      "cv_f1_5": 0.8073,
+      "cv_missed_dropouts": 204
+    },
+    {
+      "threshold": 0.35,
+      "cv_dropout_recall": 0.8065,
+      "cv_dropout_precision": 0.796,
+      "cv_alert_load_pct": 32.55,
+      "cv_f1_5": 0.8032,
+      "cv_missed_dropouts": 220
+    },
+    {
+      "threshold": 0.37,
+      "cv_dropout_recall": 0.7977,
+      "cv_dropout_precision": 0.8048,
+      "cv_alert_load_pct": 31.85,
+      "cv_f1_5": 0.7999,
+      "cv_missed_dropouts": 230
+    },
+    {
+      "threshold": 0.39,
+      "cv_dropout_recall": 0.788,
+      "cv_dropout_precision": 0.819,
+      "cv_alert_load_pct": 30.91,
+      "cv_f1_5": 0.7973,
+      "cv_missed_dropouts": 241
+    },
+    {
+      "threshold": 0.41,
+      "cv_dropout_recall": 0.7792,
+      "cv_dropout_precision": 0.8351,
+      "cv_alert_load_pct": 29.98,
+      "cv_f1_5": 0.7956,
+      "cv_missed_dropouts": 251
+    },
+    {
+      "threshold": 0.43,
+      "cv_dropout_recall": 0.7713,
+      "cv_dropout_precision": 0.8449,
+      "cv_alert_load_pct": 29.33,
+      "cv_f1_5": 0.7926,
+      "cv_missed_dropouts": 260
+    },
+    {
+      "threshold": 0.45,
+      "cv_dropout_recall": 0.7617,
+      "cv_dropout_precision": 0.8499,
+      "cv_alert_load_pct": 28.79,
+      "cv_f1_5": 0.7868,
+      "cv_missed_dropouts": 271
+    },
+    {
+      "threshold": 0.47,
+      "cv_dropout_recall": 0.7467,
+      "cv_dropout_precision": 0.8558,
+      "cv_alert_load_pct": 28.03,
+      "cv_f1_5": 0.7772,
+      "cv_missed_dropouts": 288
+    },
+    {
+      "threshold": 0.49,
+      "cv_dropout_recall": 0.737,
+      "cv_dropout_precision": 0.8621,
+      "cv_alert_load_pct": 27.47,
+      "cv_f1_5": 0.7715,
+      "cv_missed_dropouts": 299
+    },
+    {
+      "threshold": 0.51,
+      "cv_dropout_recall": 0.7318,
+      "cv_dropout_precision": 0.873,
+      "cv_alert_load_pct": 26.93,
+      "cv_f1_5": 0.7701,
+      "cv_missed_dropouts": 305
+    },
+    {
+      "threshold": 0.53,
+      "cv_dropout_recall": 0.7203,
+      "cv_dropout_precision": 0.8797,
+      "cv_alert_load_pct": 26.31,
+      "cv_f1_5": 0.7628,
+      "cv_missed_dropouts": 318
+    },
+    {
+      "threshold": 0.55,
+      "cv_dropout_recall": 0.708,
+      "cv_dropout_precision": 0.8885,
+      "cv_alert_load_pct": 25.6,
+      "cv_f1_5": 0.7552,
+      "cv_missed_dropouts": 332
+    },
+    {
+      "threshold": 0.57,
+      "cv_dropout_recall": 0.7027,
+      "cv_dropout_precision": 0.8898,
+      "cv_alert_load_pct": 25.37,
+      "cv_f1_5": 0.7513,
+      "cv_missed_dropouts": 338
+    },
+    {
+      "threshold": 0.59,
+      "cv_dropout_recall": 0.6992,
+      "cv_dropout_precision": 0.8963,
+      "cv_alert_load_pct": 25.06,
+      "cv_f1_5": 0.7499,
+      "cv_missed_dropouts": 342
+    },
+    {
+      "threshold": 0.61,
+      "cv_dropout_recall": 0.6895,
+      "cv_dropout_precision": 0.9001,
+      "cv_alert_load_pct": 24.61,
+      "cv_f1_5": 0.743,
+      "cv_missed_dropouts": 353
+    },
+    {
+      "threshold": 0.63,
+      "cv_dropout_recall": 0.6825,
+      "cv_dropout_precision": 0.9097,
+      "cv_alert_load_pct": 24.1,
+      "cv_f1_5": 0.7393,
+      "cv_missed_dropouts": 361
+    },
+    {
+      "threshold": 0.65,
+      "cv_dropout_recall": 0.6728,
+      "cv_dropout_precision": 0.9151,
+      "cv_alert_load_pct": 23.62,
+      "cv_f1_5": 0.7325,
+      "cv_missed_dropouts": 372
+    },
+    {
+      "threshold": 0.67,
+      "cv_dropout_recall": 0.6614,
+      "cv_dropout_precision": 0.9227,
+      "cv_alert_load_pct": 23.03,
+      "cv_f1_5": 0.7245,
+      "cv_missed_dropouts": 385
+    },
+    {
+      "threshold": 0.69,
+      "cv_dropout_recall": 0.6508,
+      "cv_dropout_precision": 0.9227,
+      "cv_alert_load_pct": 22.66,
+      "cv_f1_5": 0.7157,
+      "cv_missed_dropouts": 397
+    }
+  ],
+  "selection_justification": "Logistic Regression ranked #1 on 5-fold CV out-of-fold score (0.8566, CV Macro-F1=0.8498). Note: 95% bootstrap CIs on N=885 holdout overlap across top candidates, confirming close predictive parity."
 }

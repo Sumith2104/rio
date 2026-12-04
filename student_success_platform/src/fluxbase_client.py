@@ -16,8 +16,9 @@ import os
 import json
 import logging
 import requests
-import time
 from typing import List, Dict, Any, Optional
+
+from sql_builder import render_sql
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -74,25 +75,25 @@ class FluxbaseClient:
         self.execute_url = f"{self.base_url}/api/execute-sql"
         self.headers = {
             "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json"
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+            "Pragma": "no-cache",
         }
+
+    def execute_safe(self, sql_template: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Render strictly typed parameters via sql_builder before executing on Fluxbase."""
+        rendered_sql = render_sql(sql_template, params)
+        return self.execute_query(rendered_sql)
 
     def execute_query(self, sql_query: str) -> Dict[str, Any]:
         """
-        Execute an arbitrary SQL query (DDL or DML) on the Fluxbase database.
-        
-        Args:
-            sql_query: Valid SQL string.
-            
-        Returns:
-            Dictionary containing 'success', 'rows', 'columns', 'rowCount', 'executionInfo'.
+        Execute a SQL query (DDL or DML) on the Fluxbase database.
+        Uses HTTP Cache-Control headers instead of SQL comment nonces (P1-16).
         """
         clean_q = sql_query.strip()
-        if not clean_q.startswith("/*"):
-            clean_q = f"/* edge_nonce={time.time_ns()} */ " + clean_q
         payload = {
             "projectId": self.project_id,
-            "query": clean_q
+            "query": clean_q,
         }
 
         try:
@@ -257,27 +258,27 @@ class FluxbaseClient:
     # =========================================================================
 
     def get_students(self, risk_filter: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
-        """
-        Retrieve students from Fluxbase, optionally filtered by risk level.
-        """
+        """Retrieve students from Fluxbase, optionally filtered by risk level."""
+        safe_limit = max(1, min(int(limit), 500))
         if risk_filter:
-            sql = f"""
-            SELECT s.*, f.name as advisor_name 
+            sql = """
+            SELECT s.*, f.name as advisor_name
             FROM students s
             LEFT JOIN faculty f ON s.assigned_advisor_id = f.faculty_id
-            WHERE s.risk_level = '{risk_filter.upper()}'
+            WHERE s.risk_level = :risk_level
             ORDER BY s.dropout_probability DESC
-            LIMIT {limit};
+            LIMIT :limit;
             """
+            res = self.execute_safe(sql, {"risk_level": risk_filter.upper(), "limit": safe_limit})
         else:
-            sql = f"""
-            SELECT s.*, f.name as advisor_name 
+            sql = """
+            SELECT s.*, f.name as advisor_name
             FROM students s
             LEFT JOIN faculty f ON s.assigned_advisor_id = f.faculty_id
             ORDER BY s.dropout_probability DESC
-            LIMIT {limit};
+            LIMIT :limit;
             """
-        res = self.execute_query(sql)
+            res = self.execute_safe(sql, {"limit": safe_limit})
         return res.get("rows", [])
 
     def get_student_by_srn(self, srn: str) -> Optional[Dict[str, Any]]:
@@ -287,16 +288,16 @@ class FluxbaseClient:
             "STU-818": "R24EA818",
             "STU-842": "R24EA842",
             "STU-801": "R24EA801",
-            "STU-895": "R24EA895"
+            "STU-895": "R24EA895",
         }
         resolved = alias_map.get(srn, srn)
-        sql = f"""
+        sql = """
         SELECT s.*, f.name as advisor_name, f.email as advisor_email
         FROM students s
         LEFT JOIN faculty f ON s.assigned_advisor_id = f.faculty_id
-        WHERE s.srn = '{resolved}';
+        WHERE s.srn = :srn;
         """
-        res = self.execute_query(sql)
+        res = self.execute_safe(sql, {"srn": resolved})
         rows = res.get("rows", [])
         return rows[0] if rows else None
 
@@ -321,25 +322,29 @@ class FluxbaseClient:
         status: str = "Open"
     ) -> Dict[str, Any]:
         """Record an official faculty advising or remedial intervention note."""
-        # Sanitize single quotes in notes
-        clean_notes = notes.replace("'", "''")
-        sql = f"""
+        sql = """
         INSERT INTO academic_advising_logs (srn, faculty_id, intervention_type, notes, status)
-        VALUES ('{srn}', '{faculty_id}', '{intervention_type}', '{clean_notes}', '{status}')
+        VALUES (:srn, :faculty_id, :intervention_type, :notes, :status)
         RETURNING log_id, created_at;
         """
-        return self.execute_query(sql)
+        return self.execute_safe(sql, {
+            "srn": srn,
+            "faculty_id": faculty_id,
+            "intervention_type": intervention_type,
+            "notes": notes,
+            "status": status,
+        })
 
     def get_advising_history(self, srn: str) -> List[Dict[str, Any]]:
         """Retrieve all advising history and counseling notes for a student."""
-        sql = f"""
+        sql = """
         SELECT l.*, f.name as faculty_name, f.designation as faculty_designation
         FROM academic_advising_logs l
         LEFT JOIN faculty f ON l.faculty_id = f.faculty_id
-        WHERE l.srn = '{srn}'
+        WHERE l.srn = :srn
         ORDER BY l.created_at DESC;
         """
-        res = self.execute_query(sql)
+        res = self.execute_safe(sql, {"srn": srn})
         return res.get("rows", [])
 
 

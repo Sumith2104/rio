@@ -192,9 +192,11 @@ async function handleFacultyVerifyOtp() {
       return;
     }
 
-    // Success! Store session
+    // Success! Store session & tokens
     sessionStorage.setItem("faculty_authenticated", "true");
-    if (data.access_token) {
+    if (data.access_token && typeof window.pacdStoreSessionTokens === "function") {
+      window.pacdStoreSessionTokens("faculty", data.access_token, data.refresh_token || "");
+    } else if (data.access_token) {
       sessionStorage.setItem("faculty_auth_token", data.access_token);
     }
     if (data.user) {
@@ -256,7 +258,11 @@ async function handleFacultyPasswordLogin(e) {
     }
 
     sessionStorage.setItem("faculty_authenticated", "true");
-    sessionStorage.setItem("faculty_auth_token", data.access_token);
+    if (typeof window.pacdStoreSessionTokens === "function") {
+      window.pacdStoreSessionTokens("faculty", data.access_token, data.refresh_token || "");
+    } else {
+      sessionStorage.setItem("faculty_auth_token", data.access_token);
+    }
     sessionStorage.setItem("faculty_profile", JSON.stringify(data.user));
     const fid = data.user.entity_id || data.user.user_id || identifier;
     sessionStorage.setItem("active_faculty_id", fid);
@@ -292,6 +298,9 @@ function resetFacultyOtpForm() {
 function facultySignOut() {
   sessionStorage.removeItem("faculty_authenticated");
   sessionStorage.removeItem("faculty_auth_token");
+  sessionStorage.removeItem("faculty_refresh_token");
+  localStorage.removeItem("faculty_auth_token");
+  localStorage.removeItem("faculty_refresh_token");
   sessionStorage.removeItem("faculty_profile");
   sessionStorage.removeItem("active_faculty_id");
 
@@ -316,6 +325,15 @@ function initFacultyConsole() {
   loadFacultyAssignments();
   if (typeof loadFacultyUploadedMaterials === "function") {
     loadFacultyUploadedMaterials();
+  }
+  if (typeof loadFacultyMasteryHeatmap === "function") {
+    loadFacultyMasteryHeatmap();
+  }
+  if (typeof loadInterventionOutcomes === "function") {
+    loadInterventionOutcomes();
+  }
+  if (typeof loadAiOpsMetrics === "function") {
+    loadAiOpsMetrics();
   }
 }
 
@@ -804,7 +822,7 @@ async function loadFacultyUploadedMaterials() {
                   <td><span style="font-size: 11px; color: #16a34a; font-weight: 600;">● Indexed in ChromaDB</span></td>
                   <td>
                     <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-                      <a href="${dlUrl}" target="_blank" download class="btn-black" style="font-size: 11px; padding: 4px 8px; text-decoration: none; border-radius: 6px; color: #ffffff;"><svg class="icon-svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> PDF</a>
+                      <a href="#" onclick="return window.pacdDownloadProtectedFile(event, '${dlUrl}', '${fname}')" class="btn-black" style="font-size: 11px; padding: 4px 8px; text-decoration: none; border-radius: 6px; color: #ffffff;"><svg class="icon-svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> PDF</a>
                       <button class="btn-outline" style="font-size: 11px; padding: 4px 8px;" onclick="openEditMaterialModal('${m.material_id}', '${encodeURIComponent(title)}', '${encodeURIComponent(unit)}')"><svg class="icon-svg standalone" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg></button>
                       <button class="btn-black" style="font-size: 11px; padding: 4px 8px; background: #18181b; border-color: #27272a;" onclick="deleteCourseMaterial('${m.material_id}')" title="Delete document from database"><svg class="icon-svg standalone" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
                     </div>
@@ -1873,7 +1891,7 @@ async function handleBatchIAMarksSubmit(e) {
 [SUCCESS] Pipeline Batch: ${data.batch_id}
 [+] Students Processed: ${data.students_processed}
 [+] Question Scores Persisted: ${data.questions_persisted}
-[+] ML Risk Evaluated (tau=0.42): ${data.at_risk_students_flagged} At-Risk Students Flagged
+[+] ML Risk Evaluated (tau_risk=${data.tau_risk || "0.42 heuristic"}): ${data.at_risk_students_flagged} At-Risk Students Flagged
 [+] WeakTopicRAGEngine: ${data.remedial_plans_synthesized} Remedial Study Plans Synthesized in student_study_plans
 [+] Faculty Interventions: ${data.mentor_alerts_triggered} Automated Early Warning Directives Raised
 [+] Pipeline Latency: ${data.execution_latency_ms} ms
@@ -1897,5 +1915,107 @@ async function handleBatchIAMarksSubmit(e) {
       btn.disabled = false;
       btn.innerHTML = `Execute Automated Ingestion Pipeline`;
     }
+  }
+}
+
+// Features F1 & F3: Faculty Class DAG Heatmap & Intervention Outcome Loop
+async function loadFacultyMasteryHeatmap() {
+  const el = document.getElementById("faculty-dag-heatmap-container");
+  if (!el) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/faculty/courses/AIML-401/mastery-heatmap?target_concept=DL_BACKPROP`);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    if (typeof window.pacdRenderDAGHeatmap === "function") {
+      window.pacdRenderDAGHeatmap("faculty-dag-heatmap-container", data);
+    }
+  } catch (err) {
+    el.innerHTML = `<div style="font-size:12px;color:#71717a;">Class heatmap available after authentication.</div>`;
+  }
+}
+
+async function loadInterventionOutcomes() {
+  const tbody = document.getElementById("faculty-outcome-loop-body");
+  const summaryEl = document.getElementById("intervention-effectiveness-summary");
+  if (!tbody) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/faculty/interventions/outcomes`);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    if (summaryEl) {
+      const top = (data.effectiveness_by_type || [])[0];
+      summaryEl.innerHTML = top
+        ? `Tracked: <strong>${data.total_logged}</strong> &bull; Re-scored: <strong>${data.rescored_count}</strong> &bull; Most Effective: <strong>${top.intervention_type}</strong> (Avg Risk Delta: <strong>${(top.avg_risk_delta * 100).toFixed(1)}%</strong>)`
+        : `Tracked: <strong>${data.total_logged || 0}</strong> interventions. Click <em>Re-score</em> after 2&ndash;4 weeks to measure risk change.`;
+    }
+    const rows = data.outcomes || [];
+    if (!rows.length) {
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);">No interventions logged yet.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = rows.map((o) => {
+      const basePct = (Number(o.baseline_risk_prob || 0) * 100).toFixed(1) + "%";
+      const followPct = o.followup_risk_prob != null ? (Number(o.followup_risk_prob) * 100).toFixed(1) + "%" : "Pending";
+      const deltaTxt = o.risk_delta != null ? `${(Number(o.risk_delta) * 100).toFixed(1)}% (${o.status})` : o.status;
+      return `
+        <tr>
+          <td>#${o.outcome_id}</td>
+          <td><strong>${o.srn}</strong></td>
+          <td>${o.intervention_type}</td>
+          <td>${basePct}</td>
+          <td>${followPct}</td>
+          <td><span class="badge-tag">${deltaTxt}</span></td>
+          <td><button class="btn-outline" style="font-size:11px;padding:4px 9px;" onclick="rescoreInterventionOutcomeUi(${o.outcome_id})">Re-score</button></td>
+        </tr>
+      `;
+    }).join("");
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);">Outcome loop ready after authentication.</td></tr>`;
+  }
+}
+
+async function rescoreInterventionOutcomeUi(outcomeId) {
+  const input = prompt("Enter updated post-intervention dropout probability (0.0 to 1.0, e.g. 0.28):", "0.28");
+  if (input === null) return;
+  const prob = parseFloat(input);
+  if (isNaN(prob) || prob < 0 || prob > 1) {
+    alert("Please enter a probability between 0.0 and 1.0.");
+    return;
+  }
+  const res = await fetch(`${API_BASE}/api/faculty/interventions/${outcomeId}/rescore`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ current_risk_prob: prob, notes: "2-4 week follow-up rescore via Faculty Console" }),
+  });
+  if (res.ok) {
+    loadInterventionOutcomes();
+  } else {
+    alert("Failed to re-score intervention outcome.");
+  }
+}
+
+async function loadAiOpsMetrics() {
+  const el = document.getElementById("faculty-ai-ops-summary");
+  if (!el) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/logs/ops-metrics?limit=200`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const payload = await res.json();
+    const m = payload.ops_metrics || {};
+    if (!m.total_calls) {
+      el.innerHTML = `<span class="badge-tag">Status: ${m.status || "no_telemetry_yet"}</span> No live LLM calls logged yet in <code>ai_call_log</code>.`;
+      return;
+    }
+    const p = m.provider_counts || {};
+    el.innerHTML = `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:0.75rem;">
+        <div class="kpi-card"><div class="kpi-label">Logged AI Calls</div><div class="kpi-val">${m.total_calls}</div><div class="kpi-sub">Bedrock: ${p.bedrock || 0} &bull; Flux: ${p.flux || 0} &bull; Local: ${p.local_fallback || 0}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Avg / p95 Latency</div><div class="kpi-val">${m.avg_latency_ms} ms</div><div class="kpi-sub">p95: ${m.p95_latency_ms} ms</div></div>
+        <div class="kpi-card"><div class="kpi-label">Fallback Rate</div><div class="kpi-val">${m.fallback_rate_pct}%</div><div class="kpi-sub">Bedrock &rarr; Flux / Local</div></div>
+        <div class="kpi-card"><div class="kpi-label">Guard Reject Rate</div><div class="kpi-val">${m.guard_reject_rate_pct}%</div><div class="kpi-sub">Faithfulness Guard (tau_faith=0.65)</div></div>
+        <div class="kpi-card"><div class="kpi-label">Est. Cost / Call</div><div class="kpi-val">$${Number(m.estimated_cost_per_call_usd || 0).toFixed(4)}</div><div class="kpi-sub">Total est: $${Number(m.estimated_total_cost_usd || 0).toFixed(4)}</div></div>
+      </div>`;
+  } catch (err) {
+    el.innerHTML = `AI ops telemetry ready after faculty authentication.`;
   }
 }

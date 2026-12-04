@@ -73,12 +73,23 @@ class OmniSmartAssistant:
         clean_content = content.replace("'", "''")
         meta_json = json.dumps(metadata or {}).replace("'", "''")
         
-        sql = f"""
+        sql = """
         INSERT INTO student_chat_messages (message_id, student_srn, course_id, role, content, message_type, metadata)
-        VALUES ('{msg_id}', '{student_srn}', '{course_id}', '{role}', '{clean_content}', '{message_type}', '{meta_json}');
+        VALUES (:msg_id, :srn, :course_id, :role, :content, :msg_type, :meta);
         """
         try:
-            self.db.execute_query(sql)
+            self.db.execute_safe(
+                sql,
+                {
+                    "msg_id": msg_id,
+                    "srn": student_srn,
+                    "course_id": course_id,
+                    "role": role,
+                    "content": content,
+                    "msg_type": message_type,
+                    "meta": meta_json,
+                },
+            )
         except Exception as e:
             logger.warning(f"Could not persist chat message: {e}")
         return msg_id
@@ -90,18 +101,22 @@ class OmniSmartAssistant:
         limit: int = 30
     ) -> List[Dict[str, Any]]:
         """Retrieves past stored messages for this student account."""
-        sql = f"""
+        safe_limit = max(1, min(100, int(limit)))
+        sql = """
         SELECT * FROM (
             SELECT message_id, role, content, message_type, metadata, created_at
             FROM student_chat_messages
-            WHERE student_srn = '{student_srn}' AND course_id = '{course_id}'
+            WHERE student_srn = :srn AND course_id = :course_id
             ORDER BY created_at DESC
-            LIMIT {limit}
+            LIMIT :limit_val
         ) sub
         ORDER BY created_at ASC;
         """
         try:
-            res = self.db.execute_query(sql)
+            res = self.db.execute_safe(
+                sql,
+                {"srn": student_srn, "course_id": course_id, "limit_val": safe_limit},
+            )
             rows = res.get("rows", [])
             messages = []
             for r in rows:
@@ -126,9 +141,11 @@ class OmniSmartAssistant:
 
     def clear_chat_history(self, student_srn: str, course_id: str = "AIML-401") -> bool:
         """Clears all chat history for this student account."""
-        sql = f"DELETE FROM student_chat_messages WHERE student_srn = '{student_srn}' AND course_id = '{course_id}';"
         try:
-            res = self.db.execute_query(sql)
+            res = self.db.execute_safe(
+                "DELETE FROM student_chat_messages WHERE student_srn = :srn AND course_id = :course_id;",
+                {"srn": student_srn, "course_id": course_id},
+            )
             return res.get("success", True)
         except Exception as e:
             logger.warning(f"Error clearing chat history: {e}")
@@ -149,20 +166,30 @@ class OmniSmartAssistant:
         - Uploaded Faculty Course Materials & Lecture Slides Catalog
         """
         # 1. Fetch Student Core Record
-        s_res = self.db.execute_query(f"SELECT * FROM students WHERE srn = '{student_srn}' LIMIT 1;")
+        s_res = self.db.execute_safe(
+            "SELECT * FROM students WHERE srn = :srn LIMIT 1;",
+            {"srn": student_srn},
+        )
         student = s_res.get('rows', [{}])[0] if s_res.get('rows') else {}
 
         # 2. Fetch IA Question Scores
-        scores_res = self.db.execute_query(
-            f"SELECT * FROM ia_question_scores WHERE student_srn = '{student_srn}' AND course_id = '{course_id}' "
-            f"ORDER BY ia_number ASC, question_no ASC;"
+        scores_res = self.db.execute_safe(
+            """
+            SELECT * FROM ia_question_scores
+            WHERE student_srn = :srn AND course_id = :course_id
+            ORDER BY ia_number ASC, question_no ASC;
+            """,
+            {"srn": student_srn, "course_id": course_id},
         )
         scores = scores_res.get('rows', [])
 
         # 3. Fetch Learning Materials
-        mats_res = self.db.execute_query(
-            f"SELECT material_id, course_id, unit_name, title, file_name, uploaded_by_faculty_id, content_text "
-            f"FROM learning_materials WHERE course_id = '{course_id}' ORDER BY created_at ASC;"
+        mats_res = self.db.execute_safe(
+            """
+            SELECT material_id, course_id, unit_name, title, file_name, uploaded_by_faculty_id, content_text
+            FROM learning_materials WHERE course_id = :course_id ORDER BY created_at ASC;
+            """,
+            {"course_id": course_id},
         )
         materials = mats_res.get('rows', [])
 
@@ -428,18 +455,26 @@ class OmniSmartAssistant:
         except Exception as e:
             logger.warning(f"ChromaDB retrieval notice: {e}")
 
-        # 3. PostgreSQL Database Materials
+        # 3. PostgreSQL Database Materials (parameterized ILIKE terms)
         terms = [w for w in re.findall(r"\w+", query.lower()) if len(w) > 3 and w not in ["what", "explain", "teach", "give", "notes", "need", "about", "show"]]
-        where_m = [f"title ILIKE '%{t}%' OR content_text ILIKE '%{t}%'" for t in terms[:2]]
-        sql_w = f"AND ({' OR '.join(where_m)})" if where_m else ""
+        mat_params: Dict[str, Any] = {"course_id": course_id}
+        term_clauses = []
+        for idx, t in enumerate(terms[:2]):
+            pname = f"term{idx}"
+            mat_params[pname] = f"%{t}%"
+            term_clauses.append(f"title ILIKE :{pname} OR content_text ILIKE :{pname}")
+        sql_w = f"AND ({' OR '.join(term_clauses)})" if term_clauses else ""
         try:
-            mats = self.db.execute_query(f"""
-                SELECT unit_name, title, file_name, uploaded_by_faculty_id, content_text 
-                FROM learning_materials 
-                WHERE course_id = '{course_id}' {sql_w} 
-                ORDER BY created_at DESC 
+            mats = self.db.execute_safe(
+                f"""
+                SELECT unit_name, title, file_name, uploaded_by_faculty_id, content_text
+                FROM learning_materials
+                WHERE course_id = :course_id {sql_w}
+                ORDER BY created_at DESC
                 LIMIT 2;
-            """)
+                """,
+                mat_params,
+            )
             for m in mats.get("rows", []):
                 rag_data["faculty_materials"].append({
                     "unit": m.get("unit_name", ""),
@@ -453,12 +488,15 @@ class OmniSmartAssistant:
 
         # 4. Student Assessment Evidence from PostgreSQL
         try:
-            scores = self.db.execute_query(f"""
-                SELECT question_no, topic_id, topic_title, marks_obtained, max_marks, score_percentage, is_weak 
-                FROM ia_question_scores 
-                WHERE student_srn = '{student_srn}' AND course_id = '{course_id}'
+            scores = self.db.execute_safe(
+                """
+                SELECT question_no, topic_id, topic_title, marks_obtained, max_marks, score_percentage, is_weak
+                FROM ia_question_scores
+                WHERE student_srn = :srn AND course_id = :course_id
                 ORDER BY ia_number ASC, question_no ASC;
-            """)
+                """,
+                {"srn": student_srn, "course_id": course_id},
+            )
             for s in scores.get("rows", []):
                 tid = s.get("topic_id", "")
                 ttitle = s.get("topic_title", "")
@@ -685,12 +723,14 @@ class OmniSmartAssistant:
            (with or without code as specified by the student) and attaches it to the chat.
         """
         clean_topic = topic.strip()
-        sql = f"""
+        all_materials = self.db.execute_safe(
+            """
             SELECT material_id, course_id, unit_name, title, file_name, content_text, uploaded_by_faculty_id, created_at
             FROM learning_materials
-            WHERE course_id = '{course_id}';
-        """
-        all_materials = self.db.execute_query(sql).get("rows", [])
+            WHERE course_id = :course_id;
+            """,
+            {"course_id": course_id},
+        ).get("rows", [])
 
         # Step 1: Semantic match with AI
         matched = self.check_faculty_material_match(clean_topic, all_materials)
@@ -706,7 +746,7 @@ class OmniSmartAssistant:
         if matched:
             mat_id = matched.get("material_id")
             comp_res = self.report_tool.compile_faculty_material_pdf(mat_id)
-            download_url = f"http://localhost:8002{comp_res['download_url']}"
+            download_url = comp_res['download_url']
             file_name = comp_res["filename"]
             fac_id = comp_res["uploaded_by_faculty_id"]
             unit = comp_res["unit_name"]
@@ -909,7 +949,7 @@ class OmniSmartAssistant:
         messages.append({"role": "user", "content": user_query})
 
         try:
-            res = self.ai.chat_completion(messages, model="flux-flash", max_tokens=150, temperature=0.1)
+            res = self.ai.chat_completion(messages, model="flux-flash", max_tokens=150, temperature=0.1, srn=student_srn)
             raw = res.get("content", "").strip()
             clean = re.sub(r"^```json\s*", "", raw, flags=re.MULTILINE)
             clean = re.sub(r"```$", "", clean, flags=re.MULTILINE).strip()
@@ -1113,12 +1153,15 @@ class OmniSmartAssistant:
         # -------------------------------------------------------------
         elif action == "list_materials":
             msg_type = "MATERIALS_INVENTORY"
-            res = self.db.execute_query(f"""
+            res = self.db.execute_safe(
+                """
                 SELECT material_id, course_id, unit_name, title, file_name, uploaded_by_faculty_id, created_at
                 FROM learning_materials
-                WHERE course_id = '{course_id}'
+                WHERE course_id = :course_id
                 ORDER BY created_at ASC;
-            """)
+                """,
+                {"course_id": course_id},
+            )
             materials = res.get("rows", [])
             lines = [
                 f"###  Uploaded Course Materials in App ({len(materials)} Documents Indexed)\n",
@@ -1129,7 +1172,7 @@ class OmniSmartAssistant:
                 fname = m.get("file_name", "material.pdf")
                 unit = m.get("unit_name", "Curriculum")
                 fac = m.get("uploaded_by_faculty_id", "FAC_AIML_01")
-                download_url = f"http://localhost:8002/api/student/download-notes-pdf/{fname}"
+                download_url = f"/api/student/download-notes-pdf/{fname}"
                 lines.append(f"**{idx}. `{fname}`**")
                 lines.append(f"• **Title:** {title}")
                 lines.append(f"• **Unit:** {unit} &bull; **Instructor:** Prof. {fac}")
@@ -1143,7 +1186,7 @@ class OmniSmartAssistant:
                     "type": "FACULTY_NOTE",
                     "title": m0.get("title"),
                     "filename": m0.get("file_name"),
-                    "download_url": f"http://localhost:8002/api/student/download-notes-pdf/{m0.get('file_name')}",
+                    "download_url": f"/api/student/download-notes-pdf/{m0.get('file_name')}",
                     "uploaded_by_faculty_id": m0.get("uploaded_by_faculty_id"),
                     "unit_name": m0.get("unit_name")
                 }
@@ -1405,12 +1448,15 @@ class OmniSmartAssistant:
         # -------------------------------------------------------------
         elif action == "explain_weak_topics":
             msg_type = "WEAK_TOPIC_EXPLANATION"
-            scores_res = self.db.execute_query(f"""
+            scores_res = self.db.execute_safe(
+                """
                 SELECT question_no, topic_id, topic_title, marks_obtained, max_marks, score_percentage, is_weak
                 FROM ia_question_scores
-                WHERE student_srn = '{student_srn}' AND course_id = '{course_id}'
+                WHERE student_srn = :srn AND course_id = :course_id
                 ORDER BY ia_number ASC, question_no ASC;
-            """)
+                """,
+                {"srn": student_srn, "course_id": course_id},
+            )
             scores = scores_res.get("rows", [])
             weak_scores = [s for s in scores if s.get("is_weak") or (float(s.get("marks_obtained") or 0.0) / float(s.get("max_marks") or 10.0)) < 0.5]
 
@@ -1497,7 +1543,7 @@ class OmniSmartAssistant:
                 f"=========================================\n\n"
                 f"=== YOUR BEHAVIOR & CONVERSATIONAL STYLE ===\n"
                 f"1. Act like a true conversational AI academic copilot (like ChatGPT, Claude, or Flux Chat). Be friendly, empathetic, articulate, and encouraging.\n"
-                f"2. Greet the student by their real name: {ctx_360['student_name']}.\n"
+                f"2. Address the student using [STUDENT] placeholder (exact identity stays local under India DPDP Act 2023).\n"
                 f"3. Structure your response with '###' section headers (which the UI renders in bold italic):\n"
                 f"   - '### Concept Overview & Mathematical Derivation'\n"
                 f"   - '### Prerequisite Knowledge Graph Scaffold'\n"
@@ -1518,16 +1564,27 @@ class OmniSmartAssistant:
                     messages.append({"role": r, "content": c})
             messages.append({"role": "user", "content": user_query})
 
-            if self.ai:
+            from local_state_store import state_store
+            consent = state_store.get_privacy_consent(student_srn)
+            if self.ai and consent.get("ai_tutor_consent", True):
                 try:
-                    ai_res = self.ai.chat_completion(messages, model="flux-flash", max_tokens=650)
+                    ai_res = self.ai.chat_completion(
+                        messages,
+                        model="flux-flash",
+                        max_tokens=650,
+                        student_name=ctx_360.get("student_name"),
+                        srn=student_srn,
+                        email=ctx_360.get("email"),
+                    )
                     if ai_res.get("success") and ai_res.get("content") and not ai_res.get("is_fallback"):
-                        reply = ai_res["content"]
+                        reply = ai_res["content"].replace("[STUDENT]", ctx_360.get("student_name", "Student"))
                 except Exception as err:
                     logger.warning(f"Flux AI conversational completion error: {err}")
 
             if not reply:
                 reply = self.synthesize_grounded_academic_reply(user_query, rag_data, ctx_360)
+                if not consent.get("ai_tutor_consent", True):
+                    reply += "\n\n_(External LLM inference skipped per your DPDP Act 2023 AI-tutor consent setting; answered locally from curriculum RAG.)_"
 
         # Step C: Persist assistant reply in student account database
         self.save_message(student_srn, course_id, "assistant", reply, msg_type, meta)

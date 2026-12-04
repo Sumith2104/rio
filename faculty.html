@@ -653,9 +653,9 @@
         <div class="kpi-sub">Early Warning Triggered</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Advance Lead-Time</div>
-        <div class="kpi-val">4.2 Weeks</div>
-        <div class="kpi-sub">Prior to End-Semester Exams</div>
+        <div class="kpi-label">Calibrated Model</div>
+        <div class="kpi-val">LogReg + Platt</div>
+        <div class="kpi-sub">tau_risk = 0.27 (UCI ID 697)</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Active Remedial Plans</div>
@@ -803,10 +803,10 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
             Cohort Risk Analysis &amp; Explainable AI (XAI) Diagnostics
           </h2>
-          <p>Multi-modal early warning analytics (decision threshold &tau; = 0.42). Incorporates attendance telemetry, IA performance, and global SHAP attributions.</p>
+          <p>Multi-modal early warning analytics (Calibrated decision threshold &tau;_risk = 0.27 on UCI Logistic Regression; campus proxy metrics labeled synthetic). Incorporates attendance telemetry, IA performance, and SHAP attributions.</p>
         </div>
         <div style="display: flex; gap: 0.5rem; align-items: center;">
-          <span class="badge-tag" style="background: #16a34a; color: #ffffff; border-color: #16a34a; font-weight: 700;"><span class="status-indicator-dot"></span> Model Active (AUC-ROC 0.941)</span>
+          <span class="badge-tag" style="background: #16a34a; color: #ffffff; border-color: #16a34a; font-weight: 700;"><span class="status-indicator-dot"></span> Calibrated Model (ROC-AUC 0.914)</span>
           <button class="btn-outline" onclick="loadCohortRiskAnalysis()" title="Refresh Live Risk Engine" style="font-size: 11px; padding: 5px 10px;"><svg class="icon-svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg> Refresh Risk</button>
         </div>
       </div>
@@ -839,7 +839,7 @@
       <div style="background: rgba(255, 255, 255, 0.7); border: 1px solid var(--card-border); border-radius: 10px; padding: 1.25rem; margin-bottom: 1.5rem;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem;">
           <span style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;">Cohort Risk Stratification</span>
-          <span style="font-size: 11.5px; color: var(--text-muted);">Calibrated at decision threshold &tau; = 0.42</span>
+          <span style="font-size: 11.5px; color: var(--text-muted);">SYNTHETIC DEMO COHORT &bull; Calibrated threshold &tau;_risk = 0.27 (UCI) / 0.42 (Campus Heuristic)</span>
         </div>
         <div style="height: 14px; width: 100%; border-radius: 7px; overflow: hidden; display: flex; background: #e4e4e7;">
           <div id="risk-bar-high" style="width: 40%; background: #dc2626;" title="High Risk: 40%"></div>
@@ -920,6 +920,60 @@
             <tr><td colspan="9" style="text-align: center; color: var(--text-muted);">Loading cohort records...</td></tr>
           </tbody>
         </table>
+      </div>
+
+      <!-- Feature F1: Class-Level Concept Mastery Heatmap (OKF DAG) -->
+      <div class="glass-panel" style="margin-top: 1.5rem;" id="panel-faculty-dag-heatmap">
+        <div class="panel-header">
+          <div>
+            <h2>Class-Level Concept Mastery Heatmap (OKF DAG)</h2>
+            <p>Cohort aggregate performance mapped across prerequisite DAG concepts (Green &ge;60%, Amber 45-59%, Red &lt;45%).</p>
+          </div>
+          <button class="btn-outline" style="font-size:11.5px;padding:5px 12px;" onclick="loadFacultyMasteryHeatmap()">Refresh Heatmap</button>
+        </div>
+        <div id="faculty-dag-heatmap-container">Loading class DAG heatmap...</div>
+      </div>
+
+      <!-- Feature F3: Intervention Outcome Loop (Baseline vs Follow-Up Re-Score) -->
+      <div class="glass-panel" style="margin-top: 1.5rem;" id="panel-intervention-outcomes">
+        <div class="panel-header">
+          <div>
+            <h2>Intervention Outcome Loop (Before vs. 2&ndash;4 Week Re-Score)</h2>
+            <p>Tracks mentor interventions from baseline risk score through post-remediation follow-up to measure risk reduction efficacy.</p>
+          </div>
+          <button class="btn-outline" style="font-size:11.5px;padding:5px 12px;" onclick="loadInterventionOutcomes()">Refresh Outcomes</button>
+        </div>
+        <div id="intervention-effectiveness-summary" style="font-size:12px;color:#3f3f46;margin-bottom:0.75rem;"></div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Student SRN</th>
+                <th>Intervention</th>
+                <th>Baseline Risk</th>
+                <th>Follow-Up Risk</th>
+                <th>Delta / Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="faculty-outcome-loop-body">
+              <tr><td colspan="7" style="text-align:center;color:var(--text-muted);">Loading tracked outcomes...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Feature F7: Live AI Ops Telemetry Dashboard (ai_call_log) -->
+      <div class="glass-panel" style="margin-top: 1.5rem;" id="panel-ai-ops-metrics">
+        <div class="panel-header">
+          <div>
+            <h2>AI Ops Telemetry Dashboard (<code>ai_call_log</code>)</h2>
+            <p>Measures request latency, Bedrock &rarr; Flux &rarr; Local fallback rate, faithfulness guard rejections, and estimated cost per call.</p>
+          </div>
+          <button class="btn-outline" style="font-size:11.5px;padding:5px 12px;" onclick="loadAiOpsMetrics()">Refresh Ops Metrics</button>
+        </div>
+        <div id="faculty-ai-ops-summary" style="font-size:12px;color:#3f3f46;">Loading AI ops telemetry...</div>
       </div>
       </div> <!-- /#faculty-dashboard-view -->
     </div>
@@ -1368,9 +1422,11 @@
     <span>Autonomous Orchestrator Online</span>
   </footer>
 
+  <script src="js/auth_client.js"></script>
+  <script src="js/dag_heatmap.js"></script>
   <script src="js/data.js"></script>
   <script src="js/charts.js"></script>
-  <script src="js/faculty.js?v=20261102contrast"></script>
+  <script src="js/faculty.js?v=20261204sec"></script>
 
     <!-- MODAL: UPLOAD IA QUESTION PAPER & BLUEPRINT -->
     <div id="upload-qp-modal" class="modal-backdrop" style="display: none;">
@@ -1463,7 +1519,7 @@
             </div>
             <div>
               <h3 style="margin: 0; font-size: 15px; font-weight: 700;">Batch IA Section Marks Ingestion &amp; Automated Pipeline</h3>
-              <p style="margin: 2px 0 0; font-size: 12px; color: var(--text-muted);">Batch commit question-level marks to ia_question_scores, detect weak topics (&lt; 50%), and calibrate ML risk (tau=0.42)</p>
+              <p style="margin: 2px 0 0; font-size: 12px; color: var(--text-muted);">Batch commit question-level marks to ia_question_scores, detect weak topics (&lt; 50%), and evaluate heuristic risk (&tau;_risk)</p>
             </div>
           </div>
           <button class="btn-close" onclick="closeBatchIAMarksModal()">&times;</button>

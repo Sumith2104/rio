@@ -36,17 +36,17 @@ class VectorDBManager:
 
     _DOCKER_AVAILABLE: Optional[bool] = None
 
-    def __init__(self, host: str = "localhost", port: int = 8001, local_fallback_dir: Optional[str] = None):
+    def __init__(self, host: Optional[str] = None, port: Optional[int] = None, local_fallback_dir: Optional[str] = None):
         """
         Initialize connection to ChromaDB.
-        
+
         Args:
-            host: ChromaDB Docker container host (default: localhost).
-            port: Mapped host port (default: 8001).
-            local_fallback_dir: Local path for disk persistence if Docker is unreachable.
+            host: ChromaDB host (defaults to env CHROMA_HOST or localhost).
+            port: ChromaDB port (defaults to env CHROMA_PORT or 8001).
+            local_fallback_dir: Local path for disk persistence if remote server is unreachable.
         """
-        self.host = host
-        self.port = port
+        self.host = host or os.getenv("CHROMA_HOST", "localhost")
+        self.port = int(port if port is not None else os.getenv("CHROMA_PORT", "8001"))
         self.client = None
         self.is_remote = False
 

@@ -25,6 +25,9 @@ function checkStudentAuth() {
     if (typeof checkStudentNotifications === "function") {
       checkStudentNotifications();
     }
+    if (typeof loadStudentDPDPConsent === "function") {
+      loadStudentDPDPConsent();
+    }
   } else {
     if (loginView) loginView.style.display = "flex";
     if (dashView) dashView.style.display = "none";
@@ -47,11 +50,41 @@ async function checkStudentNotifications() {
       const textEl = document.getElementById("stu-latest-notif-text");
       if (textEl && data.notifications && data.notifications.length > 0) {
         const n = data.notifications[0];
-        textEl.innerHTML = `<strong>Latest Notice:</strong> [${n.type.toUpperCase()}] ${n.title} &bull; Delivered via Nodemailer SMTP to <strong>${n.sent_to}</strong>`;
+        textEl.innerHTML = `<strong>Latest Notice:</strong> [${n.type.toUpperCase()}] ${n.title} &bull; Delivered via SMTP to <strong>${n.sent_to}</strong>`;
       }
     }
   } catch (err) {
     console.warn("Could not fetch notifications", err);
+  }
+}
+
+async function loadStudentDPDPConsent() {
+  const cb = document.getElementById("toggle-ai-tutor-consent");
+  if (!cb || !currentStudentId) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/student/${currentStudentId}/privacy-consent`);
+    if (res.ok) {
+      const data = await res.json();
+      if (data.consent && typeof data.consent.ai_tutor_consent === "boolean") {
+        cb.checked = data.consent.ai_tutor_consent;
+      }
+    }
+  } catch (_) {}
+}
+
+async function toggleStudentDPDPConsent(enabled) {
+  if (!currentStudentId) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/student/${currentStudentId}/privacy-consent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ai_tutor_consent: !!enabled, analytics_consent: true }),
+    });
+    if (!res.ok) {
+      alert("Could not update privacy consent preference.");
+    }
+  } catch (err) {
+    console.warn("Privacy consent update failed:", err);
   }
 }
 
@@ -199,9 +232,11 @@ async function handleStudentVerifyOtp() {
       return;
     }
 
-    // Success! Store session & token
+    // Success! Store session & tokens
     sessionStorage.setItem("student_authenticated", "true");
-    if (data.access_token) {
+    if (data.access_token && typeof window.pacdStoreSessionTokens === "function") {
+      window.pacdStoreSessionTokens("student", data.access_token, data.refresh_token || "");
+    } else if (data.access_token) {
       sessionStorage.setItem("auth_token", data.access_token);
     }
     if (data.user) {
@@ -288,7 +323,11 @@ async function handleStudentLogin(e) {
     }
 
     sessionStorage.setItem("student_authenticated", "true");
-    sessionStorage.setItem("auth_token", data.access_token);
+    if (typeof window.pacdStoreSessionTokens === "function") {
+      window.pacdStoreSessionTokens("student", data.access_token, data.refresh_token || "");
+    } else {
+      sessionStorage.setItem("auth_token", data.access_token);
+    }
     sessionStorage.setItem("user_profile", JSON.stringify(data.user));
     const sid = data.user.entity_id || data.user.user_id || identifier;
     sessionStorage.setItem("active_student_id", sid);
@@ -315,6 +354,9 @@ function quickFillLogin(srn, pwd) {
 function studentSignOut() {
   sessionStorage.removeItem("student_authenticated");
   sessionStorage.removeItem("auth_token");
+  sessionStorage.removeItem("refresh_token");
+  localStorage.removeItem("auth_token");
+  localStorage.removeItem("refresh_token");
   sessionStorage.removeItem("user_profile");
   sessionStorage.removeItem("active_student_id");
   currentStudentDiagnosticsData = null;
@@ -351,6 +393,9 @@ function initStudentPortal() {
   loadUploadedLearningMaterials();
   initSimulatorSlider();
   loadStudentAccountChatHistory();
+  if (typeof loadStudentMasteryGraph === "function") {
+    loadStudentMasteryGraph();
+  }
 }
 
 async function updateStudentHeaderUI() {
@@ -382,6 +427,21 @@ async function updateStudentHeaderUI() {
         if (attKpi) attKpi.textContent = `${s.attendance_rate || 85.0}%`;
         if (targetEl) targetEl.textContent = `Advisor: ${s.advisor_name || 'Dr. Ramesh Kumar'}`;
         if (navLabel) navLabel.textContent = `${s.student_name} (${s.srn})`;
+      }
+    }
+    // Load F5 uncertainty band + F6 plain-language standing
+    const stRes = await fetch(`${API_BASE}/api/student/${sid}/academic-standing`);
+    if (stRes.ok) {
+      const st = await stRes.json();
+      const pill = document.getElementById("stu-confidence-pill");
+      const summaryEl = document.getElementById("stu-plain-summary-text");
+      const u = st.uncertainty || {};
+      if (pill && u.confidence_level) {
+        const abstainTxt = u.abstain_to_mentor ? " • Abstain to Mentor Review" : "";
+        pill.textContent = `Confidence: ${u.confidence_level.toUpperCase()}${abstainTxt}`;
+      }
+      if (summaryEl && st.plain_language_summary) {
+        summaryEl.textContent = st.plain_language_summary;
       }
     }
   } catch (err) {
@@ -482,7 +542,8 @@ async function loadStudentAssignments() {
 
     container.innerHTML = tasks.map(t => {
       const isForceEdit = !!studentForceResubmit[t.assignment_id];
-      const isGraded = t.status === "GRADED" && !isForceEdit;
+      const isGraded = (t.status === "GRADED" || t.status === "FACULTY_REVIEW_REQUIRED") && !isForceEdit;
+      const isReviewNeeded = t.status === "FACULTY_REVIEW_REQUIRED";
       const isSubmitted = t.status === "SUBMITTED" && !isForceEdit;
 
       // Extract photo and submission details
@@ -511,8 +572,8 @@ async function loadStudentAssignments() {
               <h4 style="font-size: 15px; font-weight: 700; color: #09090b; margin: 0 0 4px 0; letter-spacing: -0.01em;">${t.title}</h4>
               <span style="font-size: 11.5px; color: #71717a;">Due: ${t.due_date || '7 Days'} &bull; Max Marks: ${t.max_marks || 10}</span>
             </div>
-            <span style="font-size: 11px; font-weight: 700; padding: 4px 12px; border-radius: 9999px; background: ${isGraded ? '#000000' : (isSubmitted ? '#18181b' : '#f4f4f5')}; color: ${isGraded ? '#ffffff' : (isSubmitted ? '#ffffff' : '#09090b')}; border: 1px solid #d4d4d8;">
-              ${isGraded ? `GRADED: ${t.marks_obtained} / ${t.max_marks}` : (isSubmitted ? 'SUBMITTED' : 'ASSIGNED (PENDING)')}
+            <span style="font-size: 11px; font-weight: 700; padding: 4px 12px; border-radius: 9999px; background: ${isReviewNeeded ? '#fef3c7' : (isGraded ? '#000000' : (isSubmitted ? '#18181b' : '#f4f4f5'))}; color: ${isReviewNeeded ? '#92400e' : (isGraded || isSubmitted ? '#ffffff' : '#09090b')}; border: 1px solid #d4d4d8;">
+              ${isReviewNeeded ? 'FACULTY REVIEW REQUIRED' : (isGraded ? `GRADED: ${t.marks_obtained} / ${t.max_marks}` : (isSubmitted ? 'SUBMITTED' : 'ASSIGNED (PENDING)'))}
             </span>
           </div>
 
@@ -535,18 +596,23 @@ async function loadStudentAssignments() {
               </div>
 
               <!-- Display Student's Submitted Solution (Photo or Text) -->
-              ${photoUrl ? `
+              ${photoUrl ? (() => {
+                const normPhotoUrl = photoUrl.startsWith("http")
+                  ? photoUrl
+                  : `${API_BASE}${photoUrl.startsWith("/") ? "" : "/api/"}${photoUrl}`;
+                const safePhotoUrl = normPhotoUrl.replace("/api/api/", "/api/");
+                return `
                 <div style="display: flex; gap: 14px; margin-bottom: 0.85rem; background: #f4f4f5; padding: 12px; border-radius: 8px; border: 1px solid #e4e4e7; align-items: center;">
-                  <a href="${API_BASE}/${photoUrl}" target="_blank" title="Click to view high-res uploaded photo in new tab">
-                    <img src="${API_BASE}/${photoUrl}" style="width: 76px; height: 76px; object-fit: cover; border-radius: 6px; border: 1.5px solid #27272a; cursor: pointer;" alt="Handwritten Submission" />
+                  <a href="#" onclick="return window.pacdDownloadProtectedFile(event, '${safePhotoUrl}')" title="View authenticated handwritten submission">
+                    <img data-protected-src="${safePhotoUrl}" src="" style="width: 76px; height: 76px; object-fit: cover; border-radius: 6px; border: 1.5px solid #27272a; cursor: pointer; background:#e4e4e7;" alt="Handwritten Submission" />
                   </a>
                   <div style="font-size: 12px;">
-                    <div style="color: #09090b; font-weight: 700; margin-bottom: 2px;">Verified Handwritten Solution Scan</div>
-                    <div style="color: #71717a; font-size: 11px; margin-bottom: 6px;">Image verified and math equations parsed by AI Multimodal Vision Engine</div>
-                    <a href="${API_BASE}/${photoUrl}" target="_blank" class="btn-black" style="font-size: 11px; padding: 4px 10px; text-decoration: none; border-radius: 4px; color: #ffffff;">View Full Image ↗</a>
+                    <div style="color: #09090b; font-weight: 700; margin-bottom: 2px;">Authenticated Submission Scan</div>
+                    <div style="color: #71717a; font-size: 11px; margin-bottom: 6px;">Protected behind student/faculty RBAC check</div>
+                    <a href="#" onclick="return window.pacdDownloadProtectedFile(event, '${safePhotoUrl}')" class="btn-black" style="font-size: 11px; padding: 4px 10px; text-decoration: none; border-radius: 4px; color: #ffffff;">View Full Image ↗</a>
                   </div>
                 </div>
-              ` : ''}
+              `; })() : ''}
 
               ${typedSolution ? `
                 <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.85rem 1rem; margin-bottom: 0.85rem;">
@@ -651,6 +717,9 @@ async function loadStudentAssignments() {
         </div>
       `;
     }).join("");
+    if (typeof window.pacdHydrateProtectedMedia === "function") {
+      window.pacdHydrateProtectedMedia(container);
+    }
 
   } catch (err) {
     container.innerHTML = `<div style="padding: 1rem; text-align: center; color: #a1a1aa; font-size: 12px;">Active assignments updated.</div>`;
@@ -1307,7 +1376,7 @@ async function loadUploadedLearningMaterials() {
             
             <div style="padding-top: 8px; border-top: 1px solid #f4f4f5; display: flex; justify-content: space-between; align-items: center;">
               <div style="font-size: 11px; color: #71717a;">Prof. ${fac} &bull; ${dt}</div>
-              <a href="${dlUrl}" target="_blank" download class="btn-black" style="font-size: 11px; padding: 5px 12px; text-decoration: none; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px; color: #ffffff;">
+              <a href="#" onclick="return window.pacdDownloadProtectedFile(event, '${dlUrl}', '${fname}')" class="btn-black" style="font-size: 11px; padding: 5px 12px; text-decoration: none; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px; color: #ffffff;">
                 Download PDF
               </a>
             </div>
@@ -1539,5 +1608,94 @@ function triggerWeakTopicChatAssistant() {
   const chatSection = document.getElementById("panel-omni-assistant") || document.getElementById("omni-input");
   if (chatSection) {
     chatSection.scrollIntoView({ behavior: "smooth" });
+  }
+}
+
+// =============================================================================
+// FEATURES F1 & F2: OKF DAG MASTERY HEATMAP & PREREQUISITE-AWARE BKT DRILLS
+// =============================================================================
+let activeBktDrillState = null;
+
+async function loadStudentMasteryGraph() {
+  const container = document.getElementById("student-dag-heatmap-container");
+  if (!container || !currentStudentId) return;
+  const targetSel = document.getElementById("stu-dag-target-select");
+  const targetConcept = targetSel ? targetSel.value : "DL_BACKPROP";
+  try {
+    const res = await fetch(
+      `${API_BASE}/api/student/${currentStudentId}/courses/AIML-401/mastery-graph?target_concept=${encodeURIComponent(targetConcept)}`
+    );
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    if (typeof window.pacdRenderDAGHeatmap === "function") {
+      window.pacdRenderDAGHeatmap("student-dag-heatmap-container", data, {
+        onNodeClick: (nodeId) => launchAdaptiveBKTDrill(nodeId),
+      });
+    }
+  } catch (err) {
+    container.innerHTML = `<div style="font-size:12px;color:#71717a;">Mastery graph ready after sign-in.</div>`;
+  }
+}
+
+async function launchAdaptiveBKTDrill(explicitConceptId = null) {
+  const panel = document.getElementById("bkt-drill-panel");
+  if (!panel || !currentStudentId) return;
+  panel.style.display = "block";
+  panel.innerHTML = `<div style="font-size:12.5px;color:#52525b;">Selecting weakest upstream prerequisite via BKT...</div>`;
+  const targetSel = document.getElementById("stu-dag-target-select");
+  const goal = targetSel ? targetSel.value : "DL_BACKPROP";
+  let url = `${API_BASE}/api/student/${currentStudentId}/courses/AIML-401/adaptive-drill?goal_concept=${encodeURIComponent(goal)}`;
+  if (explicitConceptId) {
+    url += `&concept_id=${encodeURIComponent(explicitConceptId)}`;
+  }
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    const drill = data.drill || {};
+    const bkt = data.bkt_routing || {};
+    activeBktDrillState = {
+      concept_id: data.concept_id,
+      concept_name: data.concept_name,
+      correct_index: typeof drill.correct_option_index === "number" ? drill.correct_option_index : 0,
+    };
+    const options = drill.options || ["Option A", "Option B", "Option C", "Option D"];
+    panel.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+        <strong style="font-size:13px;">BKT Prerequisite Drill: ${data.concept_name} (${data.concept_id})</strong>
+        <span class="badge-tag" style="font-size:11px;">Reason: ${bkt.selection_reason || "weakest_upstream_ancestor"} &bull; Prior Mastery: ${((bkt.bkt_mastery_before || 0.35) * 100).toFixed(0)}%</span>
+      </div>
+      <div style="font-size:13px;font-weight:600;color:#0f172a;margin-bottom:10px;">${drill.question || "Check upstream prerequisite derivation step."}</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+        ${options.map((opt, idx) => `<button type="button" class="btn-outline" style="text-align:left;font-size:12px;padding:8px 10px;" onclick="submitAdaptiveBKTDrill(${idx})">${idx + 1}. ${opt}</button>`).join("")}
+      </div>
+      <div id="bkt-drill-feedback" style="font-size:12px;color:#334155;"></div>
+    `;
+  } catch (err) {
+    panel.innerHTML = `<div style="font-size:12px;color:#b91c1c;">Could not load BKT drill: ${err.message}</div>`;
+  }
+}
+
+async function submitAdaptiveBKTDrill(selectedIdx) {
+  if (!activeBktDrillState || !currentStudentId) return;
+  const fbEl = document.getElementById("bkt-drill-feedback");
+  try {
+    const res = await fetch(`${API_BASE}/api/student/${currentStudentId}/courses/AIML-401/submit-drill`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        concept_id: activeBktDrillState.concept_id,
+        selected_option_index: selectedIdx,
+        correct_option_index: activeBktDrillState.correct_index,
+      }),
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    if (fbEl) {
+      fbEl.innerHTML = `<strong style="color:${data.is_correct ? "#16a34a" : "#dc2626"};">${data.is_correct ? "CORRECT" : "REVIEW NEEDED"}:</strong> ${data.feedback}`;
+    }
+    loadStudentMasteryGraph();
+  } catch (err) {
+    if (fbEl) fbEl.textContent = "Submission error: " + err.message;
   }
 }

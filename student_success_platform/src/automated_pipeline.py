@@ -17,8 +17,6 @@ Zero-touch Automated Event-Driven Pipeline:
 import os
 import sys
 import time
-import uuid
-import json
 import logging
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel, Field
@@ -118,16 +116,34 @@ class AutomatedPipelineManager:
                 pct = round((q.marks_obtained / q.max_marks) * 100.0, 2)
                 is_weak = pct < 50.0
                 score_id = f"SC_{srn}_{payload.course_id}_IA{payload.ia_number}_{q.question_no}"
-                clean_title = (q.topic_title or q.topic_id).replace("'", "''")
+                self.flux_db.execute_safe(
+                    """
+                    DELETE FROM ia_question_scores
+                    WHERE student_srn = :srn AND course_id = :course_id AND ia_number = :ia_num AND question_no = :qno;
+                    """,
+                    {"srn": srn, "course_id": payload.course_id, "ia_num": int(payload.ia_number), "qno": q.question_no},
+                )
 
-                self.flux_db.execute_query(f"DELETE FROM ia_question_scores WHERE student_srn = '{srn}' AND course_id = '{payload.course_id}' AND ia_number = {payload.ia_number} AND question_no = '{q.question_no}';")
-
-                sql_q = f"""
-                INSERT INTO ia_question_scores 
-                (score_id, student_srn, course_id, ia_number, question_no, topic_id, topic_title, marks_obtained, max_marks, score_percentage, is_weak)
-                VALUES ('{score_id}', '{srn}', '{payload.course_id}', {payload.ia_number}, '{q.question_no}', '{q.topic_id}', '{clean_title}', {q.marks_obtained}, {q.max_marks}, {pct}, {'TRUE' if is_weak else 'FALSE'});
-                """
-                self.flux_db.execute_query(sql_q)
+                self.flux_db.execute_safe(
+                    """
+                    INSERT INTO ia_question_scores
+                    (score_id, student_srn, course_id, ia_number, question_no, topic_id, topic_title, marks_obtained, max_marks, score_percentage, is_weak)
+                    VALUES (:score_id, :srn, :course_id, :ia_num, :qno, :topic_id, :topic_title, :marks, :max_marks, :pct, :is_weak);
+                    """,
+                    {
+                        "score_id": score_id,
+                        "srn": srn,
+                        "course_id": payload.course_id,
+                        "ia_num": int(payload.ia_number),
+                        "qno": q.question_no,
+                        "topic_id": q.topic_id,
+                        "topic_title": q.topic_title or q.topic_id,
+                        "marks": float(q.marks_obtained),
+                        "max_marks": float(q.max_marks),
+                        "pct": float(pct),
+                        "is_weak": bool(is_weak),
+                    },
+                )
                 pipeline_telemetry["questions_persisted"] += 1
 
                 total_ia_marks += q.marks_obtained
@@ -147,18 +163,26 @@ class AutomatedPipelineManager:
             scaled_ia = round((total_ia_marks / (total_max_marks or 1.0)) * 30.0, 2)
             ia_col = "ia1_score" if payload.ia_number == 1 else "ia2_score"
 
-            # Stage B: Update course_enrollments
+            # Stage B: Update course_enrollments (ia_col strictly chosen from {ia1_score, ia2_score})
             upsert_enr_sql = f"""
             INSERT INTO course_enrollments (srn, course_id, semester, {ia_col}, attendance_pct)
-            VALUES ('{srn}', '{payload.course_id}', {payload.semester}, {scaled_ia}, {attendance})
-            ON CONFLICT (srn, course_id, semester) DO UPDATE SET 
+            VALUES (:srn, :course_id, :semester, :scaled_ia, :attendance)
+            ON CONFLICT (srn, course_id, semester) DO UPDATE SET
                 {ia_col} = EXCLUDED.{ia_col},
                 attendance_pct = EXCLUDED.attendance_pct;
             """
-            self.flux_db.execute_query(upsert_enr_sql)
+            self.flux_db.execute_safe(
+                upsert_enr_sql,
+                {
+                    "srn": srn,
+                    "course_id": payload.course_id,
+                    "semester": int(payload.semester),
+                    "scaled_ia": float(scaled_ia),
+                    "attendance": float(attendance),
+                },
+            )
 
-            # Stage C: Automated ML Risk Prediction & Calibrated Thresholding (tau = 0.42)
-            # A student is HIGH risk if attendance < 75% or aggregate IA < 15/30 (< 50%)
+            # Stage C: Heuristic early-warning threshold check
             is_attendance_shortage = attendance < 75.0
             is_academically_weak = scaled_ia < 15.0
 
@@ -173,12 +197,19 @@ class AutomatedPipelineManager:
                 dropout_prob = 0.12
 
             # Persist updated risk in students table
-            update_student_sql = f"""
-            UPDATE students 
-            SET attendance_rate = {attendance}, risk_level = '{risk_tier}', dropout_probability = {dropout_prob}
-            WHERE srn = '{srn}';
-            """
-            self.flux_db.execute_query(update_student_sql)
+            self.flux_db.execute_safe(
+                """
+                UPDATE students
+                SET attendance_rate = :attendance, risk_level = :risk_tier, dropout_probability = :dropout_prob
+                WHERE srn = :srn;
+                """,
+                {
+                    "attendance": float(attendance),
+                    "risk_tier": risk_tier,
+                    "dropout_prob": float(dropout_prob),
+                    "srn": srn,
+                },
+            )
 
             # Record in Data Change Log
             self.auth_service.log_data_change(
@@ -201,22 +232,28 @@ class AutomatedPipelineManager:
                 )
                 pipeline_telemetry["remedial_plans_synthesized"] += 1
 
-            # Stage E: Automated Mentor Alert Creation if Risk is Triggered (tau >= 0.42)
+            # Stage E: Automated Mentor Alert Creation if Risk is Triggered (tau_risk >= 0.42)
             alert_created = False
             if risk_tier in ["HIGH", "MEDIUM"] or dropout_prob >= 0.42:
                 pipeline_telemetry["at_risk_students_flagged"] += 1
                 alert_notes = (
-                    f"Automated Early Warning (tau=0.42): Student flagged with {dropout_prob*100:.1f}% risk tier '{risk_tier}'. "
+                    f"Automated Early Warning (tau_risk=0.42): Student flagged with {dropout_prob*100:.1f}% risk tier '{risk_tier}'. "
                     f"IA-{payload.ia_number} aggregate: {scaled_ia}/30, Attendance: {attendance}%. "
                     f"Weak topics detected: {len(weak_topics_for_student)}. "
                     f"PACD-RAG 5-Day Remedial Study Plan automatically issued to student portal."
                 )
-                clean_notes = alert_notes.replace("'", "''")
-                sql_alert = f"""
-                INSERT INTO faculty_interventions (srn, faculty_id, course_id, intervention_type, action_notes, status)
-                VALUES ('{srn}', '{payload.faculty_id}', '{payload.course_id}', 'AUTOMATED_EARLY_WARNING', '{clean_notes}', 'Action-Required');
-                """
-                self.flux_db.execute_query(sql_alert)
+                self.flux_db.execute_safe(
+                    """
+                    INSERT INTO faculty_interventions (srn, faculty_id, course_id, intervention_type, action_notes, status)
+                    VALUES (:srn, :faculty_id, :course_id, 'AUTOMATED_EARLY_WARNING', :notes, 'Action-Required');
+                    """,
+                    {
+                        "srn": srn,
+                        "faculty_id": payload.faculty_id,
+                        "course_id": payload.course_id,
+                        "notes": alert_notes,
+                    },
+                )
                 pipeline_telemetry["mentor_alerts_triggered"] += 1
                 alert_created = True
 

@@ -648,8 +648,8 @@
     <!-- 2. AUTHENTICATED DASHBOARD (Hidden until authenticated) -->
     <div id="student-dashboard-view">
 
-      <!-- Real-Time Institutional Notification Banner (SMTP Nodemailer) -->
-      <div id="stu-notification-banner" style="margin-bottom: 1.5rem; background: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #2563eb; border-radius: 10px; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+      <!-- Real-Time Institutional Notification Banner & DPDP Privacy Controls -->
+      <div id="stu-notification-banner" style="margin-bottom: 1rem; background: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #2563eb; border-radius: 10px; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
         <div style="display: flex; align-items: center; gap: 12px;">
           <div style="width: 36px; height: 36px; border-radius: 8px; background: #0f172a; color: #ffffff; display: flex; align-items: center; justify-content: center;">
             <svg class="icon-svg standalone" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
@@ -667,6 +667,16 @@
           <span class="badge-tag" style="background: #16a34a; color: #ffffff; border-color: #16a34a; font-weight: 600; font-size: 11px;">● SMTP ONLINE</span>
           <button class="btn-outline" style="font-size: 11.5px; padding: 5px 12px;" onclick="checkStudentNotifications()"><svg class="icon-svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg> Refresh Notices</button>
         </div>
+      </div>
+
+      <div id="dpdp-privacy-banner" style="margin-bottom: 1.5rem; background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; font-size: 12px; color: #78350f;">
+        <div>
+          <strong>India DPDP Act 2023 &amp; Research Label:</strong> Names/SRNs/emails are masked before external LLM inference (365-day retention). Predictions use UCI-trained models &amp; labeled synthetic/heuristic campus adapters.
+        </div>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;">
+          <input type="checkbox" id="toggle-ai-tutor-consent" checked onchange="toggleStudentDPDPConsent(this.checked)">
+          Allow PII-Masked AI Tutoring
+        </label>
       </div>
 
       <!-- Student Header & Academic Identity -->
@@ -711,13 +721,47 @@
         <div class="kpi-card">
           <div class="kpi-label">Predicted Exam Trajectory</div>
           <div class="kpi-val" id="stu-kpi-pred">Pass (95.8%)</div>
-          <div class="kpi-sub" style="color: #71717a;">CatBoost Ensemble Inference</div>
+          <div class="kpi-sub" style="color: #71717a;">Campus Heuristic Adapter (UCI-Calibrated Demo)</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Active Remedial Drills</div>
           <div class="kpi-val" id="stu-kpi-remedial">0 Pending</div>
           <div class="kpi-sub" style="color: #71717a;">All Prerequisites Mastered</div>
         </div>
+      </div>
+
+      <!-- F5 Confidence Band, F6 Plain-Language Summary & F8 .ics Export -->
+      <div id="stu-standing-summary-strip" style="margin-bottom: 1.5rem; background: rgba(255,255,255,0.85); border: 1px solid var(--card-border); border-radius: 12px; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+        <div style="flex: 1; min-width: 260px;">
+          <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
+            <strong style="font-size: 13px;">Plain-Language Standing Summary</strong>
+            <span id="stu-confidence-pill" class="badge-tag" style="font-size: 10.5px;">Confidence: Loading...</span>
+          </div>
+          <p id="stu-plain-summary-text" style="font-size: 12.5px; color: #3f3f46; line-height: 1.5; margin: 0;">Loading calibrated trajectory &amp; recommendation...</p>
+        </div>
+        <button class="btn-outline" style="font-size: 11.5px; padding: 7px 14px;" onclick="return window.pacdDownloadProtectedFile(event, API_BASE + '/api/student/' + currentStudentId + '/courses/AIML-401/remedial-plan.ics', 'PACD_5Day_Remedial_' + currentStudentId + '.ics')">
+          Export 5-Day Plan (.ics)
+        </button>
+      </div>
+
+      <!-- F1 & F2: Interactive Concept Mastery Heatmap (OKF DAG) + Prerequisite-Aware BKT Quiz -->
+      <div class="glass-panel" style="margin-bottom: 1.5rem;" id="panel-dag-mastery-bkt">
+        <div class="panel-header">
+          <div>
+            <h2>Concept Mastery Heatmap (OKF DAG) &amp; BKT Prerequisite Drill</h2>
+            <p>Green (&ge;60% mastered), Amber (learning), Red (&lt;45% deficit). Click any concept node or launch the BKT drill to practice your weakest upstream prerequisite first.</p>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <select id="stu-dag-target-select" class="form-control" style="width:auto;font-size:12px;" onchange="loadStudentMasteryGraph()">
+              <option value="DL_BACKPROP">Target: Backpropagation (DL_BACKPROP)</option>
+              <option value="DL_NN_TRAIN">Target: Neural Network Training</option>
+              <option value="DL_OPTIM_ADAM">Target: Adam Optimizer</option>
+            </select>
+            <button class="btn-black" style="font-size:11.5px;padding:6px 14px;" onclick="launchAdaptiveBKTDrill()">Next Weakest Ancestor Quiz (BKT)</button>
+          </div>
+        </div>
+        <div id="student-dag-heatmap-container" style="margin-bottom: 1rem;">Loading DAG mastery map...</div>
+        <div id="bkt-drill-panel" style="display:none; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:1rem;"></div>
       </div>
 
       
@@ -967,9 +1011,11 @@
     <span>Autonomous Adaptive Engine Online</span>
   </footer>
 
+  <script src="js/auth_client.js"></script>
+  <script src="js/dag_heatmap.js"></script>
   <script src="js/data.js"></script>
   <script src="js/charts.js"></script>
-  <script src="js/student.js?v=20261102chatbot"></script>
+  <script src="js/student.js?v=20261204sec"></script>
 
     <!-- MODAL: EXPLAIN WEAK TOPIC & PREREQUISITE ROOT CAUSE -->
     <div id="modal-explain-weak-topic" class="modal-backdrop" style="display: none;">

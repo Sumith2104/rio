@@ -79,17 +79,28 @@ class SubjectRAGEngine:
         if not concept_id:
             concept_id = self._infer_concept_id(content_text)
 
-        # Step 2: Register master document in Fluxbase PostgreSQL
-        clean_content = content_text.replace("'", "''")
-        clean_title = title.replace("'", "''")
-        sql = f"""
+        # Step 2: Register master document in Fluxbase PostgreSQL (parameterized SQL)
+        sql = """
         INSERT INTO learning_materials (material_id, course_id, unit_name, concept_id, material_type, title, content_text, file_name, uploaded_by_faculty_id)
-        VALUES ('{material_id}', '{course_id}', '{unit_name}', {'NULL' if not concept_id else f"'{concept_id}'"}, '{material_type}', '{clean_title}', '{clean_content}', '{file_name or "text_input"}', {'NULL' if not uploaded_by_faculty_id else f"'{uploaded_by_faculty_id}'"})
-        ON CONFLICT (material_id) DO UPDATE SET 
+        VALUES (:material_id, :course_id, :unit_name, :concept_id, :material_type, :title, :content_text, :file_name, :faculty_id)
+        ON CONFLICT (material_id) DO UPDATE SET
             title = EXCLUDED.title,
             content_text = EXCLUDED.content_text;
         """
-        db_res = self.flux_db.execute_query(sql)
+        db_res = self.flux_db.execute_safe(
+            sql,
+            {
+                "material_id": material_id,
+                "course_id": course_id,
+                "unit_name": unit_name,
+                "concept_id": concept_id,
+                "material_type": material_type,
+                "title": title,
+                "content_text": content_text,
+                "file_name": file_name or "text_input",
+                "faculty_id": uploaded_by_faculty_id,
+            },
+        )
 
         # Step 3: Chunk content and index embeddings in ChromaDB
         chunks = self._chunk_text(content_text, chunk_size=350, overlap=50)
@@ -231,14 +242,14 @@ class SubjectRAGEngine:
 
     def list_subject_materials(self, course_id: str) -> List[Dict[str, Any]]:
         """Retrieve all learning materials registered for a course from Fluxbase."""
-        sql = f"""
+        sql = """
         SELECT m.material_id, m.course_id, m.unit_name, m.concept_id, m.material_type, m.title, m.file_name, m.created_at, f.name as uploaded_by
         FROM learning_materials m
         LEFT JOIN faculty f ON m.uploaded_by_faculty_id = f.faculty_id
-        WHERE m.course_id = '{course_id}'
+        WHERE m.course_id = :course_id
         ORDER BY m.created_at DESC;
         """
-        res = self.flux_db.execute_query(sql)
+        res = self.flux_db.execute_safe(sql, {"course_id": course_id})
         return res.get("rows", [])
 
     # =========================================================================

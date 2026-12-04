@@ -1,0 +1,5 @@
+# Repository-wide Ruff configuration (used cleanly by CI and local checks)
+target-version = "py312"
+
+[lint]
+select = ["E9", "F"]

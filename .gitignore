@@ -44,19 +44,21 @@ PACD_RAG_Major_Project_Report_Phase1_Updated.docx
 redesign_report_backup.py
 redesign_report_restored.py
 
-# Ephemeral scratch scripts
-test_*.py
-inspect_*.py
-patch_*.py
-find_*.py
-fix_*.py
+# Ephemeral root-level scratch scripts (keep student_success_platform/tests/ tracked)
+/test_*.py
+/inspect_*.py
+/patch_*.py
+/find_*.py
+/fix_*.py
 
 # Microsoft Office lock files & temporary auto-saves
 ~$*.docx
 ~$*.pptx
 ~$*.xlsx
 
-# Local scratch & archives
+# Local runtime SQLite state & scratch archives
+*.sqlite3
+*.db
 scratch/
 archive/
 archive_old_scripts/

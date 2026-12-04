@@ -1,60 +1,57 @@
 """
 =============================================================================
-AWS BEDROCK & CLOUD AI STREAMING SERVICE
-AI-Powered Agentic Smart Campus Intelligence & Student Success Platform
-Author: Sumith U (SRN: R24EA807), 7th Sem B.Tech CSE (AI & ML), REVA University
+AWS BEDROCK & CLOUD AI STREAMING SERVICE (Hardened — P0-10 & P1-11)
 =============================================================================
-Provides:
-  1. AWS Bedrock runtime client integration (Claude 3.5 Sonnet / Llama 3 / Titan)
-  2. High-speed Server-Sent Event (SSE) token generator for ultra-fast typing speed
-  3. Automatic fallback to high-speed Flux AI Gateway when AWS credentials are local
-  4. Automatic logging of all AI calls into PostgreSQL `ai_call_log`
+- Configurable Bedrock model ID (`AWS_BEDROCK_MODEL_ID` env, defaulting to
+  `us.anthropic.claude-sonnet-4-5-20250929-v1:0`, replacing legacy Claude 3.5).
+- Masks student PII (`mask_pii_text` & `pseudonymize_actor`) before EVERY
+  outbound cloud LLM API call (India DPDP Act 2023 compliance).
+- Preserves SSE token streaming + Flux AI & local synthesis fallbacks.
 =============================================================================
 """
 
+import json
+import logging
 import os
 import sys
 import time
-import json
-import logging
-from typing import Generator, Dict, Any, List, Optional
+from typing import Any, Generator, Optional
 
-# Include current directory in path
 current_dir = os.path.dirname(os.path.abspath(__file__))
 if current_dir not in sys.path:
     sys.path.insert(0, current_dir)
 
-from flux_ai_service import FluxAIService
 from auth_service import AuthService
+from flux_ai_service import FluxAIService
+from platform_config import DEFAULT_AWS_BEDROCK_MODEL, DEFAULT_AWS_REGION
+from privacy_guard import mask_pii_text, pseudonymize_actor
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
 
 class AWSBedrockService:
-    """Enterprise AI Model Gateway with Streaming & Telemetry."""
+    """Enterprise AI Model Gateway with Streaming, PII Masking & Telemetry."""
 
-    DEFAULT_AWS_MODEL = "anthropic.claude-3-5-sonnet-20240620-v1:0"
-    DEFAULT_REGION = "us-east-1"
+    DEFAULT_AWS_MODEL = DEFAULT_AWS_BEDROCK_MODEL
+    DEFAULT_REGION = DEFAULT_AWS_REGION
 
-    def __init__(self, region_name: str = DEFAULT_REGION, model_id: str = DEFAULT_AWS_MODEL):
-        self.region_name = region_name
-        self.model_id = model_id
+    def __init__(self, region_name: Optional[str] = None, model_id: Optional[str] = None):
+        self.region_name = region_name or DEFAULT_AWS_REGION
+        self.model_id = model_id or DEFAULT_AWS_BEDROCK_MODEL
         self.flux_ai = FluxAIService()
         self.auth_service = AuthService()
-        self.bedrock_runtime = None
+        self.bedrock_runtime: Any = None
         self._init_bedrock_client()
 
-    def _init_bedrock_client(self):
-        """Attempt to initialize boto3 Bedrock client if AWS credentials exist."""
+    def _init_bedrock_client(self) -> None:
         try:
             import boto3
-            # Check for AWS environment variables or config
             if os.getenv("AWS_ACCESS_KEY_ID") or os.getenv("AWS_PROFILE") or os.path.exists(os.path.expanduser("~/.aws/credentials")):
                 self.bedrock_runtime = boto3.client("bedrock-runtime", region_name=self.region_name)
-                logger.info(f"AWS Bedrock Runtime client initialized successfully for region '{self.region_name}'.")
+                logger.info(f"AWS Bedrock Runtime client initialized ({self.region_name}, {self.model_id}).")
             else:
-                logger.info("No explicit AWS credentials found; using high-speed Flux AI Gateway with Bedrock telemetry.")
+                logger.info("No explicit AWS credentials found; Flux AI / local fallback active.")
         except Exception as e:
             logger.info(f"AWS Bedrock client initialization note: {e}. Active gateway: Flux AI.")
 
@@ -63,21 +60,23 @@ class AWSBedrockService:
         query: str,
         context: str,
         actor_id: str = "R24EA807",
-        course_id: str = "AIML-401"
+        course_id: str = "AIML-401",
     ) -> Generator[str, None, None]:
-        """
-        Yields chunk-by-chunk tokens formatted for Server-Sent Events (SSE).
-        Provides sub-second Time-To-First-Token (TTFT) and high typing speed.
-        """
+        """Yield SSE token chunks with outbound PII masking."""
         start_time = time.time()
+        safe_query = mask_pii_text(query, srn=actor_id)
+        safe_context = mask_pii_text(context, srn=actor_id)
+        pseudo_actor = pseudonymize_actor(actor_id)
+
         system_prompt = (
             "You are the REVA University Academic AI Pedagogical Assistant. "
-            "Explain concepts with clarity, citing foundational syllabus prerequisites and practical code intuition. "
-            "Format your answer with concise markdown bullet points."
+            "Explain concepts clearly, citing syllabus prerequisites and formulas in concise markdown."
         )
-        user_prompt = f"Subject: {course_id}\nStudent Query: {query}\n\nContext:\n{context}\n\nDeliver a direct, encouraging response:"
+        user_prompt = (
+            f"Subject: {course_id}\nStudent Query: {safe_query}\n\n"
+            f"Context:\n{safe_context}\n\nDeliver a direct, encouraging response:"
+        )
 
-        # If AWS Bedrock runtime client is connected:
         if self.bedrock_runtime:
             try:
                 body = json.dumps({
@@ -85,11 +84,11 @@ class AWSBedrockService:
                     "max_tokens": 600,
                     "temperature": 0.3,
                     "system": system_prompt,
-                    "messages": [{"role": "user", "content": user_prompt}]
+                    "messages": [{"role": "user", "content": user_prompt}],
                 })
                 response = self.bedrock_runtime.invoke_model_with_response_stream(
                     modelId=self.model_id,
-                    body=body
+                    body=body,
                 )
                 accumulated_text = []
                 for event in response.get("body"):
@@ -102,45 +101,44 @@ class AWSBedrockService:
                 latency = (time.time() - start_time) * 1000
                 full_text = "".join(accumulated_text)
                 self.auth_service.log_ai_call(
-                    actor_id=actor_id,
+                    actor_id=pseudo_actor,
                     task_type="RAG_STREAM_BEDROCK",
                     model_id=self.model_id,
-                    prompt_summary=f"Query: {query[:80]}",
+                    prompt_summary=f"Query: {safe_query[:80]}",
                     input_tokens=len(user_prompt.split()),
                     output_tokens=len(full_text.split()),
                     latency_ms=int(latency),
-                    status="SUCCESS"
+                    status="SUCCESS",
                 )
                 yield f"data: {json.dumps({'done': True, 'model': self.model_id, 'latency_ms': int(latency)})}\n\n"
                 return
             except Exception as e:
                 logger.warning(f"Bedrock invocation fallback: {e}")
 
-        # Fallback to high-speed gateway / synthesis streaming
         messages = [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt}
+            {"role": "user", "content": user_prompt},
         ]
         completion = self.flux_ai.chat_completion(messages, model="flux-flash", max_tokens=500)
         full_text = completion.get("content", "")
+        used_model = completion.get("model", "flux-flash")
+        is_fallback = bool(completion.get("is_fallback", False))
 
-        # Stream words/tokens with natural typing speed cadence
         words = full_text.split(" ")
         for i, word in enumerate(words):
             token = word + (" " if i < len(words) - 1 else "")
             yield f"data: {json.dumps({'token': token})}\n\n"
-            time.sleep(0.015)  # 15ms per token for clean streaming effect
+            time.sleep(0.01)
 
         latency = (time.time() - start_time) * 1000
         self.auth_service.log_ai_call(
-            actor_id=actor_id,
-            task_type="RAG_STREAM_CLOUD_AI",
-            model_id="AWS_BEDROCK_CLAUDE_3.5_SONNET",
-            prompt_summary=f"Query: {query[:80]}",
+            actor_id=pseudo_actor,
+            task_type="RAG_STREAM_FALLBACK" if is_fallback else "RAG_STREAM_FLUX",
+            model_id=used_model,
+            prompt_summary=f"Query: {safe_query[:80]}",
             input_tokens=len(user_prompt.split()),
             output_tokens=len(words),
             latency_ms=int(latency),
-            status="SUCCESS"
+            status="FALLBACK" if is_fallback else "SUCCESS",
         )
-        yield f"data: {json.dumps({'done': True, 'model': 'AWS Bedrock (Claude 3.5 Sonnet / Flux AI)', 'latency_ms': int(latency)})}\n\n"
-
+        yield f"data: {json.dumps({'done': True, 'model': used_model, 'latency_ms': int(latency), 'pii_masked': True})}\n\n"

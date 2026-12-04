@@ -26,8 +26,8 @@ function initAllCharts() {
 }
 
 /**
- * 1. Conv-LSTM Week-Wise Early Prediction Trajectory (Chen et al. 2022)
- * Demonstrates early detection capability starting from Week 4-6
+ * 1. Literature Reference: Week-Wise Early Prediction Trajectory (Chen et al. 2022)
+ * Illustrates published benchmark curves alongside synthetic demo cohort figures.
  */
 function initTrajectoryChart() {
   const ctx = document.getElementById('trajectoryChart');
@@ -41,7 +41,7 @@ function initTrajectoryChart() {
       labels: CAMPUS_ANALYTICS.weeklyTemporalTrend.weeks,
       datasets: [
         {
-          label: 'Conv-LSTM Accuracy (%)',
+          label: 'Lit. Ref. Accuracy (Chen et al. 2022, %)',
           data: CAMPUS_ANALYTICS.weeklyTemporalTrend.convLstmAccuracy,
           borderColor: '#000000',
           backgroundColor: 'rgba(0, 0, 0, 0.05)',
@@ -52,7 +52,7 @@ function initTrajectoryChart() {
           pointHoverRadius: 6
         },
         {
-          label: 'Conv-LSTM Recall (%)',
+          label: 'Lit. Ref. Recall (Chen et al. 2022, %)',
           data: CAMPUS_ANALYTICS.weeklyTemporalTrend.convLstmRecall,
           borderColor: '#4B5563',
           backgroundColor: 'transparent',

@@ -10,8 +10,6 @@ extracts prerequisite dependencies, and populates the learning materials reposit
 
 import os
 import sys
-import json
-import re
 from typing import Dict, Any, List, Optional
 
 # Add src to path
@@ -91,15 +89,12 @@ class SyllabusIndexerTool:
                 ids=ids
             )
             chroma_success = True
-        except Exception as e:
+        except Exception:
             chroma_success = False
 
-        # 4. Save metadata to learning_materials in PostgreSQL
+        # 4. Save metadata to learning_materials in PostgreSQL (parameterized SQL)
         title = os.path.splitext(filename)[0].replace("_", " ").title()
-        safe_title = title.replace("'", "''")
-        clean_text_excerpt = raw_text[:800].replace("'", "''").strip()
-        if not clean_text_excerpt:
-            clean_text_excerpt = f"Faculty lecture materials for {title}."
+        clean_text_excerpt = raw_text[:800].strip() or f"Faculty lecture materials for {title}."
 
         unit_name = "Curriculum Unit"
         fn_low = filename.lower()
@@ -115,20 +110,25 @@ class SyllabusIndexerTool:
             unit_name = "Unit 5: Generative Models & Adversarial Training"
 
         # Check if already present to avoid duplicate records
-        existing = self.db.execute_query(f"SELECT material_id FROM learning_materials WHERE file_name = '{filename}';").get("rows", [])
+        existing = self.db.execute_safe(
+            "SELECT material_id FROM learning_materials WHERE file_name = :file_name;",
+            {"file_name": filename},
+        ).get("rows", [])
         if not existing:
-            self.db.execute_query(f"""
+            self.db.execute_safe(
+                """
                 INSERT INTO learning_materials (course_id, title, material_type, unit_name, content_text, file_name, uploaded_by_faculty_id)
-                VALUES (
-                    '{course_id}',
-                    '{safe_title}',
-                    'lecture_slides',
-                    '{unit_name}',
-                    '{clean_text_excerpt}',
-                    '{filename}',
-                    '{faculty_id}'
-                );
-            """)
+                VALUES (:course_id, :title, 'lecture_slides', :unit_name, :content_text, :file_name, :faculty_id);
+                """,
+                {
+                    "course_id": course_id,
+                    "title": title,
+                    "unit_name": unit_name,
+                    "content_text": clean_text_excerpt,
+                    "file_name": filename,
+                    "faculty_id": faculty_id,
+                },
+            )
 
         return {
             "status": "INDEXED_AND_VECTORIZED",

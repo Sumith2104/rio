@@ -13,7 +13,6 @@ and synthesizes a personalized, day-by-day remedial study plan with AWS AI.
 import os
 import sys
 import time
-import json
 import uuid
 import logging
 from typing import Dict, Any, List, Optional
@@ -54,22 +53,28 @@ class WeakTopicRAGEngine:
         """
         Query question-level IA scores from PostgreSQL to find topics where student scored < 50%.
         """
-        course_clause = f"AND course_id = '{course_id}'" if course_id else ""
+        params: Dict[str, Any] = {"srn": srn}
+        course_clause = ""
+        if course_id:
+            course_clause = "AND course_id = :course_id"
+            params["course_id"] = course_id
         sql = f"""
-        SELECT 
+        SELECT
             score_id, student_srn, course_id, ia_number, question_no,
             topic_id, topic_title, marks_obtained, max_marks, score_percentage, is_weak
         FROM ia_question_scores
-        WHERE student_srn = '{srn}' AND is_weak = TRUE {course_clause}
+        WHERE student_srn = :srn AND is_weak = TRUE {course_clause}
         ORDER BY score_percentage ASC;
         """
-        res = self.flux_db.execute_query(sql)
+        res = self.flux_db.execute_safe(sql, params)
         rows = res.get("rows", [])
 
         # If no explicit entries found in DB, provide fallback based on low marks in course_enrollments
         if not rows and course_id:
-            check_enrollment_sql = f"SELECT ia1_score, ia2_score FROM course_enrollments WHERE srn = '{srn}' AND course_id = '{course_id}';"
-            enr_res = self.flux_db.execute_query(check_enrollment_sql)
+            enr_res = self.flux_db.execute_safe(
+                "SELECT ia1_score, ia2_score FROM course_enrollments WHERE srn = :srn AND course_id = :course_id;",
+                {"srn": srn, "course_id": course_id},
+            )
             enr = enr_res.get("rows", [{}])[0] if enr_res.get("rows") else {}
             if (enr.get("ia1_score") or 30) < 15.0:
                 rows = [
@@ -165,12 +170,14 @@ class WeakTopicRAGEngine:
         """
         # 1. Check if cached plan exists on Fluxbase
         if not force_regenerate:
-            check_sql = f"""
-            SELECT * FROM student_study_plans 
-            WHERE student_srn = '{srn}' AND course_id = '{course_id}'
-            ORDER BY generated_at DESC LIMIT 1;
-            """
-            existing_res = self.flux_db.execute_query(check_sql)
+            existing_res = self.flux_db.execute_safe(
+                """
+                SELECT * FROM student_study_plans
+                WHERE student_srn = :srn AND course_id = :course_id
+                ORDER BY generated_at DESC LIMIT 1;
+                """,
+                {"srn": srn, "course_id": course_id},
+            )
             if existing_res.get("rows"):
                 row = existing_res["rows"][0]
                 return {
@@ -258,7 +265,9 @@ class WeakTopicRAGEngine:
             {"role": "system", "content": system_instruction},
             {"role": "user", "content": user_instruction}
         ]
-        ai_resp = self.flux_ai.chat_completion(messages, model="flux-flash", max_tokens=750)
+        ai_resp = self.flux_ai.chat_completion(
+            messages, model="flux-flash", max_tokens=750, srn=srn
+        )
         study_plan_text = ai_resp.get("content", "")
         latency_ms = int((time.time() - start_time) * 1000)
 
@@ -307,25 +316,33 @@ class WeakTopicRAGEngine:
 
         # 6. Persist generated plan in Fluxbase PostgreSQL
         plan_id = f"PLAN_{int(time.time())}_{uuid.uuid4().hex[:6]}"
-        weak_topics_json = json.dumps([t["topic_id"] for t in weak_topics]).replace("'", "''")
-        citations_json = json.dumps(citations).replace("'", "''")
-        clean_plan_text = study_plan_text.replace("'", "''")
-        tasks_json = json.dumps(tasks).replace("'", "''")
-
-        sql_insert = f"""
+        sql_insert = """
         INSERT INTO student_study_plans (plan_id, student_srn, course_id, weak_topics, retrieved_syllabus_citations, study_plan_text, tasks)
-        VALUES ('{plan_id}', '{srn}', '{course_id}', '{weak_topics_json}', '{citations_json}', '{clean_plan_text}', '{tasks_json}');
+        VALUES (:plan_id, :srn, :course_id, :weak_topics, :citations, :study_plan_text, :tasks);
         """
         try:
-            self.flux_db.execute_query(sql_insert)
+            self.flux_db.execute_safe(
+                sql_insert,
+                {
+                    "plan_id": plan_id,
+                    "srn": srn,
+                    "course_id": course_id,
+                    "weak_topics": [t["topic_id"] for t in weak_topics],
+                    "citations": citations,
+                    "study_plan_text": study_plan_text,
+                    "tasks": tasks,
+                },
+            )
         except Exception as e:
             logger.warning(f"Could not persist study plan in PostgreSQL: {e}")
 
         # 7. Log AI inference call
+        from platform_config import DEFAULT_AWS_BEDROCK_MODEL
+
         self.auth_service.log_ai_call(
             actor_id=srn,
             task_type="WEAK_TOPIC_REMEDIAL_PLAN",
-            model_id="AWS_BEDROCK_CLAUDE_3.5_SONNET",
+            model_id=DEFAULT_AWS_BEDROCK_MODEL,
             prompt_summary=f"Remedial plan for {len(weak_topics)} weak IA topics in {course_id}",
             input_tokens=len(user_instruction.split()),
             output_tokens=len(study_plan_text.split()),
@@ -354,27 +371,29 @@ class WeakTopicRAGEngine:
         a distribution of which syllabus topics students are failing most frequently.
         Optionally filters by assessment: 'all', 'ia1', 'ia2', 'asg1', 'asg2'.
         """
-        where_clause = f"WHERE course_id = '{course_id}'"
+        params: Dict[str, Any] = {"course_id": course_id}
+        where_clause = "WHERE course_id = :course_id"
         assessment_norm = (assessment or "all").lower().strip()
-        ia_filter_map = {
-            "ia1": "AND ia_number = 1",
-            "ia-1": "AND ia_number = 1",
-            "ia2": "AND ia_number = 2",
-            "ia-2": "AND ia_number = 2",
-            "asg1": "AND ia_number = 11",
-            "assignment1": "AND ia_number = 11",
-            "asg-1": "AND ia_number = 11",
-            "asg2": "AND ia_number = 12",
-            "assignment2": "AND ia_number = 12",
-            "asg-2": "AND ia_number = 12",
+        ia_filter_num = {
+            "ia1": 1,
+            "ia-1": 1,
+            "ia2": 2,
+            "ia-2": 2,
+            "asg1": 11,
+            "assignment1": 11,
+            "asg-1": 11,
+            "asg2": 12,
+            "assignment2": 12,
+            "asg-2": 12,
         }
-        if assessment_norm in ia_filter_map:
-            where_clause += f" {ia_filter_map[assessment_norm]}"
+        if assessment_norm in ia_filter_num:
+            where_clause += " AND ia_number = :ia_number"
+            params["ia_number"] = ia_filter_num[assessment_norm]
 
         sql = f"""
-        SELECT 
+        SELECT
             ia_number,
-            topic_id, 
+            topic_id,
             topic_title,
             COUNT(*) as total_attempts,
             COUNT(CASE WHEN is_weak THEN 1 END) as weak_count,
@@ -385,7 +404,7 @@ class WeakTopicRAGEngine:
         GROUP BY ia_number, topic_id, topic_title
         ORDER BY ia_number ASC, weak_count DESC, avg_percentage ASC;
         """
-        res = self.flux_db.execute_query(sql)
+        res = self.flux_db.execute_safe(sql, params)
         rows = res.get("rows", [])
         
         # Calculate class-level percentage struggling
